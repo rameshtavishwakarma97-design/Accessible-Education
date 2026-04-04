@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en" data-type="software" data-radius="soft" data-ground="sky" data-buttons="pill" data-motion>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>AccessEd: accessible learning platform for institutes</title>
+    <meta name="description" content="Upload a lecture PDF, DOCX, or text file once to generate Braille, neural audio, simplified text, transcript, and high-contrast PDF." />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="AccessEd: accessible learning platform for institutes" />
+    <meta property="og:description" content="Upload course files once and deliver Braille, neural audio, simplified text, and high-contrast PDFs in one workspace." />
+    <meta property="og:image" content="/favicon.svg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#f7f9fa" />
+    <meta name="site-kind" content="software" />
+    <meta name="page-type" content="software" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,400..700&family=DM+Mono:wght@400;500&family=Figtree:wght@400..600&family=Noto+Sans+Bengali:wght@400;500;600&family=Noto+Sans+Devanagari:wght@400;500;600&family=Noto+Sans+Tamil:wght@400;500;600&display=swap" rel="stylesheet" />
+
+    <link rel="stylesheet" href="/assets/system.css" data-kit-style />
+    <link rel="stylesheet" href="/assets/ui/cards.css" data-kit-style />
+    <link rel="stylesheet" href="/assets/motion/motion.css" data-kit-style />
+    <link rel="stylesheet" href="/assets/backgrounds/backgrounds.css" data-kit-style />
+    <link rel="stylesheet" href="/assets/layout/layout.css" data-kit-style />
+    <link rel="stylesheet" href="/assets/icons/icon.css" data-kit-style />
+    <link rel="stylesheet" href="/assets/ui/base.css" data-kit-style />
+    <link rel="stylesheet" href="/assets/ui/window/fragment.css" data-kit-style />
+    <link rel="stylesheet" href="/assets/ui/doc/fragment.css" data-kit-style />
+    <link rel="stylesheet" href="/assets/ui/toggles/fragment.css" data-kit-style />
+    <link rel="stylesheet" href="/assets/ui/checklist/fragment.css" data-kit-style />
+    <link rel="stylesheet" href="/assets/ui/files/fragment.css" data-kit-style />
+    <link rel="stylesheet" href="/assets/ui/voice/fragment.css" data-kit-style />
+    <link rel="stylesheet" href="/assets/diagrams/diagram.css" data-kit-style />
+    <link rel="stylesheet" href="/landing.css" data-kit-style />
+
+    <style data-kit-style>
+      :root {
+        --p-bg: #f7f9fa; --p-surface: #ecf0f2; --p-ink: #1f3038; --p-muted: #5d6b72;
+        --p-accent: #0d7480; --p-accent-ink: #ffffff; --p-action: #0d7480; --p-action-ink: #ffffff;
+        --p-inv-bg: #1f3038; --p-inv-surface: #2c3c44; --p-inv-ink: #f7f9fa; --p-inv-muted: #9ea7ab;
+        --p-inv-accent: #f7f9fa; --p-inv-accent-ink: #1f3038; --p-inv-action: #f7f9fa; --p-inv-action-ink: #1f3038;
+        --font-display: "Bricolage Grotesque", system-ui, sans-serif;
+        --font-text: "Figtree", system-ui, sans-serif;
+        --font-mono: "DM Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+        --display-weight: 400;
+        --display-tracking: -0.03em;
+        --display-tracking-xl: -0.04em;
+        --display-stretch: 96%;
+      }
+    </style>
+
+    <script>
+      if (window.location.pathname === "/") {
+        document.documentElement.setAttribute("data-landing", "1");
+        document.documentElement.classList.add("m-enter", "mo-js");
+        setTimeout(() => document.documentElement.classList.add("m-enter-done"), 700);
+        setTimeout(() => document.documentElement.classList.add("mo-safe"), 2500);
+      }
+    </script>
+    <script src="/assets/backgrounds/backgrounds.js"></script>
+    <link rel="modulepreload" href="/assets/moments/moments.js" />
+    <link rel="modulepreload" href="/assets/moments/lib.js" />
+    <link rel="modulepreload" href="/assets/moments/pinned-chapters/moment.js" />
+    <link rel="modulepreload" href="/assets/moments/liquid-type/moment.js" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

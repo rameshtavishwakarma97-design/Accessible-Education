@@ -1,0 +1,443 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* User-selected contrast mode also covers components with inline brand colors. */
+html.high-contrast {
+  --primary: 0 0% 0%;
+  --primary-foreground: 0 0% 100%;
+  --background: 0 0% 100%;
+  --foreground: 0 0% 0%;
+  --muted-foreground: 0 0% 0%;
+  --border: 0 0% 0%;
+}
+html.high-contrast body,
+html.high-contrast body :where(div, main, section, header, nav, aside, footer, article, form, p, span, h1, h2, h3, h4, label, a, button, input, textarea, select, table, thead, tbody, tr, th, td, li) {
+  color: #000 !important;
+  background-color: #fff !important;
+  background-image: none !important;
+  border-color: #000 !important;
+  box-shadow: none !important;
+}
+html.high-contrast a { text-decoration: underline !important; }
+html.high-contrast :focus-visible { outline: 3px solid #000 !important; outline-offset: 3px; }
+html.high-contrast button { border: 1px solid #000 !important; }
+html.high-contrast [aria-pressed="true"],
+html.high-contrast [data-state="checked"],
+html.high-contrast [role="option"][data-state="checked"],
+html.high-contrast [data-active="true"],
+html.high-contrast [aria-current="page"],
+html.high-contrast [role="treeitem"][aria-selected="true"] > button {
+  background-color: #000 !important;
+  color: #fff !important;
+}
+html.high-contrast [aria-pressed="true"] :where(span, div, svg),
+html.high-contrast [role="option"][data-state="checked"] :where(span, svg),
+html.high-contrast [data-active="true"] :where(span, svg),
+html.high-contrast [aria-current="page"] :where(span, svg),
+html.high-contrast [role="treeitem"][aria-selected="true"] > button :where(span, svg) {
+  color: #fff !important;
+  background-color: transparent !important;
+}
+html.high-contrast [role="switch"] > span { background-color: #fff !important; border: 1px solid #000; }
+html.high-contrast [data-orientation="horizontal"] > span > span { background-color: #000 !important; }
+
+/* WCAG AAA Dark High Contrast (White on Black) */
+html.hc-dark {
+  --primary: 186 68% 72%;
+  --primary-foreground: 0 0% 0%;
+  --background: 0 0% 0%;
+  --foreground: 0 0% 100%;
+  --muted-foreground: 0 0% 92%;
+  --border: 0 0% 100%;
+}
+html.hc-dark body,
+html.hc-dark body :where(div, main, section, header, nav, aside, footer, article, form, p, span, h1, h2, h3, h4, label, a, button, input, textarea, select, table, thead, tbody, tr, th, td, li) {
+  color: #fff !important;
+  background-color: #000 !important;
+  background-image: none !important;
+  border-color: #fff !important;
+  box-shadow: none !important;
+}
+html.hc-dark a { color: #7ccbd4 !important; text-decoration: underline !important; }
+html.hc-dark :focus-visible { outline: 3px solid #7ccbd4 !important; outline-offset: 3px; }
+html.hc-dark button { border: 1px solid #fff !important; }
+html.hc-dark [aria-pressed="true"],
+html.hc-dark [data-state="checked"],
+html.hc-dark [aria-current="page"] {
+  background-color: #fff !important;
+  color: #000 !important;
+}
+html.hc-dark [aria-pressed="true"] :where(span, div, svg),
+html.hc-dark [aria-current="page"] :where(span, svg) {
+  color: #000 !important;
+  background-color: transparent !important;
+}
+html.hc-dark [role="switch"] > span { background-color: #000 !important; border: 1px solid #fff; }
+
+/* WCAG AAA Yellow on Black (popular for low-vision glare reduction) */
+html.hc-yellow {
+  --primary: 54 100% 50%;
+  --primary-foreground: 0 0% 0%;
+  --background: 0 0% 0%;
+  --foreground: 54 100% 50%;
+  --muted-foreground: 54 100% 72%;
+  --border: 54 100% 50%;
+}
+html.hc-yellow body,
+html.hc-yellow body :where(div, main, section, header, nav, aside, footer, article, form, p, span, h1, h2, h3, h4, label, a, button, input, textarea, select, table, thead, tbody, tr, th, td, li) {
+  color: #ffe600 !important;
+  background-color: #000 !important;
+  background-image: none !important;
+  border-color: #ffe600 !important;
+  box-shadow: none !important;
+}
+html.hc-yellow a { text-decoration: underline !important; }
+html.hc-yellow :focus-visible { outline: 3px solid #ffe600 !important; outline-offset: 3px; }
+html.hc-yellow button { border: 1px solid #ffe600 !important; }
+html.hc-yellow [aria-pressed="true"],
+html.hc-yellow [data-state="checked"],
+html.hc-yellow [aria-current="page"] {
+  background-color: #ffe600 !important;
+  color: #000 !important;
+}
+html.hc-yellow [aria-pressed="true"] :where(span, div, svg),
+html.hc-yellow [aria-current="page"] :where(span, svg) {
+  color: #000 !important;
+  background-color: transparent !important;
+}
+html.hc-yellow [role="switch"] > span { background-color: #000 !important; border: 1px solid #ffe600; }
+
+/* Dyslexia & ADHD Reading Layer */
+html.dyslexia-font body {
+  font-family: 'Atkinson Hyperlegible', 'Noto Sans Devanagari', 'Noto Sans Tamil', 'Noto Sans Bengali', system-ui, sans-serif !important;
+  letter-spacing: 0.03em;
+  word-spacing: 0.12em;
+}
+html.dyslexia-font p,
+html.dyslexia-font li,
+html.dyslexia-font .reading-prose {
+  line-height: var(--reading-line-height, 1.9) !important;
+  max-width: 68ch;
+}
+.reading-prose {
+  line-height: var(--reading-line-height, 1.65);
+  font-family: var(--reading-font, 'Figtree', 'Noto Sans Devanagari', 'Noto Sans Tamil', 'Noto Sans Bengali', system-ui, sans-serif);
+}
+html.dyslexia-font .reading-prose {
+  --reading-font: 'Atkinson Hyperlegible', 'Noto Sans Devanagari', 'Noto Sans Tamil', 'Noto Sans Bengali', system-ui, sans-serif;
+}
+
+/* LIGHT MODE */
+:root {
+  --button-outline: rgba(0,0,0, .10);
+  --badge-outline: rgba(0,0,0, .05);
+  --opaque-button-border-intensity: -8;
+  --elevate-1: rgba(0,0,0, .03);
+  --elevate-2: rgba(0,0,0, .08);
+  --background: 200 20% 98%;
+  --foreground: 200 29% 17%; /* #1f3038 */
+  --border: 200 16% 87%; /* #d7dfe3 */
+  --card: 0 0% 100%;
+  --card-foreground: 200 29% 17%;
+  --card-border: 200 16% 87%;
+  --sidebar: 200 18% 94%;
+  --sidebar-foreground: 200 29% 17%;
+  --sidebar-border: 200 16% 87%;
+  --sidebar-primary: 200 29% 17%;
+  --sidebar-primary-foreground: 200 20% 98%;
+  --sidebar-accent: 200 21% 90%;
+  --sidebar-accent-foreground: 200 29% 17%;
+  --sidebar-ring: 186 82% 28%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 200 29% 17%;
+  --popover-border: 200 16% 87%;
+  --primary: 186 82% 28%; /* #0d7480 */
+  --primary-foreground: 0 0% 100%;
+  --secondary: 200 18% 94%; /* #ecf0f2 */
+  --secondary-foreground: 200 29% 17%;
+  --muted: 200 18% 94%;
+  --muted-foreground: 200 12% 33%; /* #48565d — >=6.4:1 on secondary */
+  --accent: 186 24% 93%;
+  --accent-foreground: 200 29% 17%;
+  --accent-ink: 186 83% 21%; /* #095760 — >=7.4:1 on secondary */
+  --surface-inverse: 200 29% 17%; /* #1f3038 */
+  --surface-inverse-foreground: 200 20% 98%; /* #f7f9fa */
+  --surface-inverse-card: 200 21% 22%; /* #2c3c44 */
+  --surface-inverse-muted: 197 14% 80%; /* #c5cfd3 */
+  --surface-inverse-accent: 186 51% 66%; /* #7ccbd4 */
+  --destructive: 0 72% 38%; /* #a61b1b — >=6.5:1 on white */
+  --destructive-foreground: 0 0% 100%;
+  --input: 200 16% 87%;
+  --ring: 186 82% 28%;
+  --font-sans: 'Figtree', 'Noto Sans Devanagari', 'Noto Sans Tamil', 'Noto Sans Bengali', system-ui, -apple-system, sans-serif;
+  --font-serif: 'Bricolage Grotesque', system-ui, sans-serif;
+  --font-mono: 'DM Mono', ui-monospace, menlo, monospace;
+  --radius: 0.75rem; /* 12px consistently */
+  --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --shadow: 0 4px 24px -1px rgba(0, 0, 0, 0.04), 0 2px 8px -1px rgba(0, 0, 0, 0.02);
+  --shadow-md: 0 10px 40px -3px rgba(0, 0, 0, 0.04), 0 4px 12px -2px rgba(0, 0, 0, 0.03);
+  --shadow-lg: 0 20px 50px -5px rgba(0, 0, 0, 0.05), 0 10px 20px -5px rgba(0, 0, 0, 0.03);
+  --shadow-xl: 0 25px 60px -10px rgba(0, 0, 0, 0.08);
+  --shadow-2xl: 0px 2px 0px 0px hsl(206 45% 33% / 0.00);
+  --tracking-normal: 0em;
+  --reading-line-height: 1.6;
+  --spacing: 0.25rem;
+
+/* Fallback for older browsers */
+  --sidebar-primary-border: hsl(var(--sidebar-primary));
+  --sidebar-primary-border: hsl(from hsl(var(--sidebar-primary)) h s calc(l + var(--opaque-button-border-intensity)) / alpha);
+
+  /* Fallback for older browsers */
+  --sidebar-accent-border: hsl(var(--sidebar-accent));
+  --sidebar-accent-border: hsl(from hsl(var(--sidebar-accent)) h s calc(l + var(--opaque-button-border-intensity)) / alpha);
+
+  /* Fallback for older browsers */
+  --primary-border: hsl(var(--primary));
+  --primary-border: hsl(from hsl(var(--primary)) h s calc(l + var(--opaque-button-border-intensity)) / alpha);
+
+  /* Fallback for older browsers */
+  --secondary-border: hsl(var(--secondary));
+  --secondary-border: hsl(from hsl(var(--secondary)) h s calc(l + var(--opaque-button-border-intensity)) / alpha);
+
+  /* Fallback for older browsers */
+  --muted-border: hsl(var(--muted));
+  --muted-border: hsl(from hsl(var(--muted)) h s calc(l + var(--opaque-button-border-intensity)) / alpha);
+
+  /* Fallback for older browsers */
+  --accent-border: hsl(var(--accent));
+  --accent-border: hsl(from hsl(var(--accent)) h s calc(l + var(--opaque-button-border-intensity)) / alpha);
+
+  /* Fallback for older browsers */
+  --destructive-border: hsl(var(--destructive));
+  --destructive-border: hsl(from hsl(var(--destructive)) h s calc(l + var(--opaque-button-border-intensity)) / alpha);
+}
+
+.dark {
+  --button-outline: rgba(255,255,255, .14);
+  --badge-outline: rgba(255,255,255, .08);
+  --opaque-button-border-intensity: 9;
+  --elevate-1: rgba(255,255,255, .04);
+  --elevate-2: rgba(255,255,255, .09);
+  --background: 200 27% 8%;
+  --foreground: 200 22% 95%;
+  --border: 200 18% 22%;
+  --card: 200 25% 12%;
+  --card-foreground: 200 22% 95%;
+  --card-border: 200 18% 20%;
+  --sidebar: 200 26% 10%;
+  --sidebar-foreground: 200 22% 95%;
+  --sidebar-border: 200 18% 20%;
+  --sidebar-primary: 186 60% 42%;
+  --sidebar-primary-foreground: 200 30% 8%;
+  --sidebar-accent: 200 21% 18%;
+  --sidebar-accent-foreground: 200 22% 95%;
+  --sidebar-ring: 186 58% 68%;
+  --popover: 200 25% 12%;
+  --popover-foreground: 200 22% 95%;
+  --popover-border: 200 18% 22%;
+  --primary: 186 60% 42%;
+  --primary-foreground: 200 30% 8%;
+  --secondary: 200 21% 17%;
+  --secondary-foreground: 200 22% 95%;
+  --muted: 200 21% 17%;
+  --muted-foreground: 200 14% 72%;
+  --accent: 200 22% 18%;
+  --accent-foreground: 200 22% 95%;
+  --accent-ink: 186 58% 68%;
+  --surface-inverse: 200 26% 14%;
+  --surface-inverse-foreground: 200 22% 95%;
+  --surface-inverse-card: 200 22% 20%;
+  --surface-inverse-muted: 200 15% 78%;
+  --surface-inverse-accent: 186 58% 68%;
+  --destructive: 0 70% 56%;
+  --destructive-foreground: 0 0% 100%;
+  --input: 200 18% 26%;
+  --ring: 186 58% 68%;
+  --chart-1: 206 75% 65%;
+  --chart-2: 195 70% 62%;
+  --chart-3: 220 68% 70%;
+  --chart-4: 180 65% 60%;
+  --chart-5: 160 70% 58%;
+  --shadow-2xs: 0px 2px 0px 0px hsl(206 60% 30% / 0.00);
+  --shadow-xs: 0px 2px 0px 0px hsl(206 60% 30% / 0.00);
+  --shadow-sm: 0px 2px 0px 0px hsl(206 60% 30% / 0.00), 0px 1px 2px -1px hsl(206 60% 30% / 0.00);
+  --shadow: 0px 2px 0px 0px hsl(206 60% 30% / 0.00), 0px 1px 2px -1px hsl(206 60% 30% / 0.00);
+  --shadow-md: 0px 2px 0px 0px hsl(206 60% 30% / 0.00), 0px 2px 4px -1px hsl(206 60% 30% / 0.00);
+  --shadow-lg: 0px 2px 0px 0px hsl(206 60% 30% / 0.00), 0px 4px 6px -1px hsl(206 60% 30% / 0.00);
+  --shadow-xl: 0px 2px 0px 0px hsl(206 60% 30% / 0.00), 0px 8px 10px -1px hsl(206 60% 30% / 0.00);
+  --shadow-2xl: 0px 2px 0px 0px hsl(206 60% 30% / 0.00);
+
+/* Fallback for older browsers */
+  --sidebar-primary-border: hsl(var(--sidebar-primary));
+  --sidebar-primary-border: hsl(from hsl(var(--sidebar-primary)) h s calc(l + var(--opaque-button-border-intensity)) / alpha);
+
+  /* Fallback for older browsers */
+  --sidebar-accent-border: hsl(var(--sidebar-accent));
+  --sidebar-accent-border: hsl(from hsl(var(--sidebar-accent)) h s calc(l + var(--opaque-button-border-intensity)) / alpha);
+
+  /* Fallback for older browsers */
+  --primary-border: hsl(var(--primary));
+  --primary-border: hsl(from hsl(var(--primary)) h s calc(l + var(--opaque-button-border-intensity)) / alpha);
+
+  /* Fallback for older browsers */
+  --secondary-border: hsl(var(--secondary));
+  --secondary-border: hsl(from hsl(var(--secondary)) h s calc(l + var(--opaque-button-border-intensity)) / alpha);
+
+  /* Fallback for older browsers */
+  --muted-border: hsl(var(--muted));
+  --muted-border: hsl(from hsl(var(--muted)) h s calc(l + var(--opaque-button-border-intensity)) / alpha);
+
+  /* Fallback for older browsers */
+  --accent-border: hsl(var(--accent));
+  --accent-border: hsl(from hsl(var(--accent)) h s calc(l + var(--opaque-button-border-intensity)) / alpha);
+
+  /* Fallback for older browsers */
+  --destructive-border: hsl(var(--destructive));
+  --destructive-border: hsl(from hsl(var(--destructive)) h s calc(l + var(--opaque-button-border-intensity)) / alpha);
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply font-sans antialiased bg-background text-foreground;
+    line-height: 1.5;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    letter-spacing: -0.022em;
+  }
+}
+
+/**
+ * Using the elevate system.
+ * Automatic contrast adjustment.
+ *
+ * <element className="hover-elevate" />
+ * <element className="active-elevate-2" />
+ *
+ * // Using the tailwind utility when a data attribute is "on"
+ * <element className="toggle-elevate data-[state=on]:toggle-elevated" />
+ * // Or manually controlling the toggle state
+ * <element className="toggle-elevate toggle-elevated" />
+ *
+ * Elevation systems have to handle many states.
+ * - not-hovered, vs. hovered vs. active  (three mutually exclusive states)
+ * - toggled or not
+ * - focused or not (this is not handled with these utilities)
+ *
+ * Even without handling focused or not, this is six possible combinations that
+ * need to be distinguished from eachother visually.
+ */
+@layer utilities {
+
+  /* Hide ugly search cancel button in Chrome until we can style it properly */
+  input[type="search"]::-webkit-search-cancel-button {
+    @apply hidden;
+  }
+
+  /* Placeholder styling for contentEditable div */
+  [contenteditable][data-placeholder]:empty::before {
+    content: attr(data-placeholder);
+    color: hsl(var(--muted-foreground));
+    pointer-events: none;
+  }
+
+  /* .no-default-hover-elevate/no-default-active-elevate is an escape hatch so consumers of
+   * buttons/badges can remove the automatic brightness adjustment on interactions
+   * and program their own. */
+  .no-default-hover-elevate {}
+
+  .no-default-active-elevate {}
+
+
+  /**
+   * Toggleable backgrounds go behind the content. Hoverable/active goes on top.
+   * This way they can stack/compound. Both will overlap the parent's borders!
+   * So borders will be automatically adjusted both on toggle, and hover/active,
+   * and they will be compounded.
+   */
+  .toggle-elevate::before,
+  .toggle-elevate-2::before {
+    content: "";
+    pointer-events: none;
+    position: absolute;
+    inset: 0px;
+    /*border-radius: inherit;   match rounded corners */
+    border-radius: inherit;
+    z-index: -1;
+    /* sits behind content but above backdrop */
+  }
+
+  .toggle-elevate.toggle-elevated::before {
+    background-color: var(--elevate-2);
+  }
+
+  /* If there's a 1px border, adjust the inset so that it covers that parent's border */
+  .border.toggle-elevate::before {
+    inset: -1px;
+  }
+
+  /* Does not work on elements with overflow:hidden! */
+  .hover-elevate:not(.no-default-hover-elevate),
+  .active-elevate:not(.no-default-active-elevate),
+  .hover-elevate-2:not(.no-default-hover-elevate),
+  .active-elevate-2:not(.no-default-active-elevate) {
+    position: relative;
+    z-index: 0;
+  }
+
+  .hover-elevate:not(.no-default-hover-elevate)::after,
+  .active-elevate:not(.no-default-active-elevate)::after,
+  .hover-elevate-2:not(.no-default-hover-elevate)::after,
+  .active-elevate-2:not(.no-default-active-elevate)::after {
+    content: "";
+    pointer-events: none;
+    position: absolute;
+    inset: 0px;
+    /*border-radius: inherit;   match rounded corners */
+    border-radius: inherit;
+    z-index: 999;
+    /* sits in front of content */
+  }
+
+  .hover-elevate:hover:not(.no-default-hover-elevate)::after,
+  .active-elevate:active:not(.no-default-active-elevate)::after {
+    background-color: var(--elevate-1);
+  }
+
+  .hover-elevate-2:hover:not(.no-default-hover-elevate)::after,
+  .active-elevate-2:active:not(.no-default-active-elevate)::after {
+    background-color: var(--elevate-2);
+  }
+
+  /* If there's a 1px border, adjust the inset so that it covers that parent's border */
+  .border.hover-elevate:not(.no-hover-interaction-elevate)::after,
+  .border.active-elevate:not(.no-active-interaction-elevate)::after,
+  .border.hover-elevate-2:not(.no-hover-interaction-elevate)::after,
+  .border.active-elevate-2:not(.no-active-interaction-elevate)::after,
+  .border.hover-elevate:not(.no-hover-interaction-elevate)::after {
+    inset: -1px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .animate-spin,
+  .animate-pulse,
+  .animate-bounce {
+    animation: none;
+  }
+
+  .transition-transform,
+  .transition-all {
+    transition-property: opacity, background-color, border-color, color;
+    transition-duration: 150ms;
+  }
+}
