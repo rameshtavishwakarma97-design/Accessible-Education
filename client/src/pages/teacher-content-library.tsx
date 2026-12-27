@@ -1,4 +1,5 @@
 import { fetchWithAuth } from "@/lib/queryClient";
+import { Link } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/lib/auth-context";
 import { TopBar } from "@/components/top-bar";
@@ -68,7 +69,9 @@ export default function TeacherContentLibrary() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['teacher-all-content'] });
-      toast({ title: '🗑️ Moved to Trash', description: 'Content removed from student view. You can restore it within 30 days.' });
+      queryClient.invalidateQueries({ queryKey: ['teacher-trash-content'] });
+      queryClient.invalidateQueries({ queryKey: ['teacher-dashboard'] });
+      toast({ title: 'Moved to Trash', description: 'Content removed from student view. You can restore it within 30 days.' });
       setDeleteTarget(null);
       setImpact(null);
     },
@@ -193,10 +196,10 @@ export default function TeacherContentLibrary() {
                           className={`border-b ${i % 2 === 1 ? "bg-muted/20" : ""}`}
                         >
                           <td className="p-3">
-                            <div className="flex items-center gap-2">
+                            <Link href={`/student/content/${ci.id}`} className="flex items-center gap-2 hover:text-primary transition-colors">
                               <FileText className="h-4 w-4 text-muted-foreground shrink-0" />
-                              <span className="font-medium truncate max-w-[200px]">{ci.title}</span>
-                            </div>
+                              <span className="font-medium truncate max-w-[240px] underline-offset-4 hover:underline">{ci.title}</span>
+                            </Link>
                           </td>
                           <td className="p-3 text-xs text-muted-foreground hidden sm:table-cell">
                             {ci.courseName || "—"}
@@ -223,15 +226,26 @@ export default function TeacherContentLibrary() {
                             {formatTimeAgo(ci.createdAt)}
                           </td>
                           <td className="p-3">
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="text-destructive hover:text-destructive hover:bg-destructive/10"
-                              onClick={() => openDeleteModal(ci)}
-                              aria-label={`Delete ${ci.title}`}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
+                            <div className="flex items-center gap-1">
+                              <Link href={`/student/content/${ci.id}`}>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  aria-label={`Preview ${ci.title}`}
+                                >
+                                  <Eye className="h-4 w-4" />
+                                </Button>
+                              </Link>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="text-destructive hover:text-destructive hover:bg-destructive/10"
+                                onClick={() => openDeleteModal(ci)}
+                                aria-label={`Delete ${ci.title}`}
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </Button>
+                            </div>
                           </td>
                         </tr>
                       ))}

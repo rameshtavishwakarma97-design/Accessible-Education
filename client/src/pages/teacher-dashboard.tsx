@@ -253,13 +253,13 @@ export default function TeacherDashboard() {
                       My Courses
                     </h2>
                   </div>
-                  <Link href="/teacher/content">
+                  <Link href="/teacher/courses">
                     <Button
                       variant="outline"
                       size="sm"
                       className="rounded-full border-border bg-card px-4 min-h-11 text-xs font-medium text-foreground hover:bg-secondary gap-1.5"
                     >
-                      Content Library <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                      All Courses <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                     </Button>
                   </Link>
                 </div>
@@ -345,50 +345,55 @@ export default function TeacherDashboard() {
                       const co = teacherOfferings.find((c: any) => c.id === ci.courseOfferingId);
                       const convProgress = ci.conversionProgress || {};
                       return (
-                        <div
+                        <Link
                           key={ci.id}
-                          className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-4 hover:bg-background transition-colors"
-                          data-testid={`row-content-${ci.id}`}
+                          href={`/student/content/${ci.id}`}
+                          className="block"
                         >
-                          <div className="min-w-0">
-                            <p className="text-sm font-medium text-foreground truncate">{ci.title}</p>
-                            <p className="font-mono text-xs text-muted-foreground mt-0.5">
-                              {co?.course?.code ?? "Course"} · Uploaded {formatTimeAgo(ci.uploadedAt || ci.createdAt)}
-                            </p>
-                          </div>
-                          <div className="flex items-center gap-3 shrink-0 flex-wrap">
-                            <div className="flex items-center gap-1.5 font-mono text-xs">
-                              {convProgress.tier1 === "completed" ? (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-secondary px-2.5 py-0.5 text-accent-ink">
-                                  <CheckCircle className="h-3 w-3" aria-hidden="true" /> T1
-                                </span>
-                              ) : convProgress.tier1 === "in_progress" ? (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
-                                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" /> T1
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-red-50 px-2.5 py-0.5 text-red-900 dark:bg-red-950/60 dark:text-red-200">
-                                  <AlertCircle className="h-3 w-3" aria-hidden="true" /> T1
-                                </span>
-                              )}
-
-                              {convProgress.tier2 === "completed" ? (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-secondary px-2.5 py-0.5 text-accent-ink">
-                                  <CheckCircle className="h-3 w-3" aria-hidden="true" /> T2
-                                </span>
-                              ) : convProgress.tier2 === "ready_for_review" ? (
-                                <span className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-2.5 py-0.5 text-foreground">
-                                  <Clock className="h-3 w-3 text-primary" aria-hidden="true" /> T2 Review
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
-                                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" /> T2
-                                </span>
-                              )}
+                          <div
+                            className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-4 hover:bg-secondary/40 transition-colors cursor-pointer"
+                            data-testid={`row-content-${ci.id}`}
+                          >
+                            <div className="min-w-0">
+                              <p className="text-sm font-medium text-foreground truncate">{ci.title}</p>
+                              <p className="font-mono text-xs text-muted-foreground mt-0.5">
+                                {co?.course?.code ?? ci.courseName ?? "Course"} · Uploaded {formatTimeAgo(ci.uploadedAt || ci.createdAt)}
+                              </p>
                             </div>
-                            <StatusChip status={ci.publishStatus} />
+                            <div className="flex items-center gap-3 shrink-0 flex-wrap">
+                              <div className="flex items-center gap-1.5 font-mono text-xs">
+                                {convProgress.tier1 === "completed" ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-secondary px-2.5 py-0.5 text-accent-ink">
+                                    <CheckCircle className="h-3 w-3" aria-hidden="true" /> T1
+                                  </span>
+                                ) : convProgress.tier1 === "in_progress" ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
+                                    <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" /> T1
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-red-50 px-2.5 py-0.5 text-red-900 dark:bg-red-950/60 dark:text-red-200">
+                                    <AlertCircle className="h-3 w-3" aria-hidden="true" /> T1
+                                  </span>
+                                )}
+
+                                {convProgress.tier2 === "completed" ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-secondary px-2.5 py-0.5 text-accent-ink">
+                                    <CheckCircle className="h-3 w-3" aria-hidden="true" /> T2
+                                  </span>
+                                ) : convProgress.tier2 === "ready_for_review" ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-2.5 py-0.5 text-foreground">
+                                    <Clock className="h-3 w-3 text-primary" aria-hidden="true" /> T2 Review
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
+                                    <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" /> T2
+                                  </span>
+                                )}
+                              </div>
+                              <StatusChip status={ci.publishStatus} />
+                            </div>
                           </div>
-                        </div>
+                        </Link>
                       );
                     })}
                   </div>

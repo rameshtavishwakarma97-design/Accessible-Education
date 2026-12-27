@@ -27,6 +27,7 @@ const AssessmentTaking = lazy(() => import("@/pages/assessment-taking"));
 const MessagesPage = lazy(() => import("@/pages/messages"));
 const AnnouncementsPage = lazy(() => import("@/pages/announcements"));
 const TeacherDashboard = lazy(() => import("@/pages/teacher-dashboard"));
+const TeacherCourses = lazy(() => import("@/pages/teacher-courses"));
 const TeacherCourseDetail = lazy(() => import("@/pages/teacher-course-detail"));
 const TeacherConversions = lazy(() => import("@/pages/teacher-conversions"));
 const TeacherContentLibrary = lazy(() => import("@/pages/teacher-content-library"));
@@ -150,7 +151,7 @@ function AppRoutes() {
             {/* ─── Teacher routes ─── */}
             <Route path="/teacher/dashboard" component={() => <RoleGuard allowedRoles={["teacher"]}><TeacherDashboard /></RoleGuard>} />
             <Route path="/teacher/courses/:id" component={() => <RoleGuard allowedRoles={["teacher"]}><TeacherCourseDetail /></RoleGuard>} />
-            <Route path="/teacher/courses" component={() => <Redirect to="/teacher/dashboard" />} />
+            <Route path="/teacher/courses" component={() => <RoleGuard allowedRoles={["teacher"]}><TeacherCourses /></RoleGuard>} />
             <Route path="/teacher/content" component={() => <RoleGuard allowedRoles={["teacher"]}><TeacherContentLibrary /></RoleGuard>} />
             <Route path="/teacher/conversions" component={() => <RoleGuard allowedRoles={["teacher"]}><TeacherConversions /></RoleGuard>} />
 

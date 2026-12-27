@@ -186,6 +186,15 @@ export default function TeacherCourseDetail() {
   const [tab, setTab] = useState("content");
   const [showUpload, setShowUpload] = useState(false);
   const [showDelete, setShowDelete] = useState<string | null>(null);
+  const [editTarget, setEditTarget] = useState<any>(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editDesc, setEditDesc] = useState("");
+  const [editType, setEditType] = useState("pdf");
+  const [showCreateAssessment, setShowCreateAssessment] = useState(false);
+  const [assessTitle, setAssessTitle] = useState("");
+  const [assessType, setAssessType] = useState<"quiz" | "assignment" | "exam">("quiz");
+  const [assessDuration, setAssessDuration] = useState("30");
+  const [assessDueDate, setAssessDueDate] = useState("");
   const [uploadStep, setUploadStep] = useState(1);
   const [uploadedContentId, setUploadedContentId] = useState<string | null>(null);
   const [conversionPoll, setConversionPoll] = useState<any>(null);
@@ -259,6 +268,107 @@ export default function TeacherCourseDetail() {
         description: err?.message || "Could not publish this item.",
         variant: "destructive",
       });
+    },
+  });
+
+  const { data: assessmentsData } = useQuery<any[]>({
+    queryKey: ["course-assessments", id],
+    queryFn: () => fetchWithAuth(`/api/assessments?courseOfferingId=${id}`),
+    enabled: !!user && !!id,
+  });
+
+  const editContentMutation = useMutation({
+    mutationFn: async () => {
+      if (!editTarget) throw new Error("No content selected");
+      const token = localStorage.getItem("auth_token");
+      const res = await fetch(`/api/content/${editTarget.id}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          title: editTitle.trim(),
+          description: editDesc.trim(),
+          type: editType,
+        }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.message || "Could not update content");
+      }
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["course-content", id] });
+      queryClient.invalidateQueries({ queryKey: ["teacher-dashboard"] });
+      setEditTarget(null);
+      toast({ title: "Content updated" });
+    },
+    onError: (err: Error) => {
+      toast({ title: "Update failed", description: err.message, variant: "destructive" });
+    },
+  });
+
+  const createAssessmentMutation = useMutation({
+    mutationFn: async () => {
+      const token = localStorage.getItem("auth_token");
+      const res = await fetch("/api/assessments", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          title: assessTitle.trim(),
+          courseOfferingId: id,
+          type: assessType,
+          durationMinutes: Math.max(5, parseInt(assessDuration, 10) || 30),
+          dueDate: assessDueDate ? new Date(assessDueDate).toISOString() : new Date(Date.now() + 7 * 86400000).toISOString(),
+          questionCount: 0,
+          questions: [],
+          publishStatus: "published",
+        }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.message || "Could not create assessment");
+      }
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["course-assessments", id] });
+      setShowCreateAssessment(false);
+      setAssessTitle("");
+      setAssessType("quiz");
+      setAssessDuration("30");
+      setAssessDueDate("");
+      toast({ title: "Assessment created" });
+    },
+    onError: (err: Error) => {
+      toast({ title: "Create failed", description: err.message, variant: "destructive" });
+    },
+  });
+
+  const deleteAssessmentMutation = useMutation({
+    mutationFn: async (assessmentId: string) => {
+      const token = localStorage.getItem("auth_token");
+      const res = await fetch(`/api/assessments/${assessmentId}`, {
+        method: "DELETE",
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.message || "Could not delete assessment");
+      }
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["course-assessments", id] });
+      toast({ title: "Assessment deleted" });
+    },
+    onError: (err: Error) => {
+      toast({ title: "Delete failed", description: err.message, variant: "destructive" });
     },
   });
 
@@ -382,7 +492,7 @@ export default function TeacherCourseDetail() {
         <div className="mx-auto max-w-[1440px] space-y-4">
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <div className="flex items-center gap-3">
-              <Link href="/teacher/dashboard">
+              <Link href="/teacher/courses">
                 <Button variant="ghost" size="sm" className="gap-1"><ArrowLeft className="h-3.5 w-3.5" /> Back</Button>
               </Link>
               <Badge variant="outline" className="no-default-active-elevate font-mono">{co.course.code}</Badge>
@@ -473,7 +583,20 @@ export default function TeacherCourseDetail() {
                                   <Eye className="h-3.5 w-3.5" />
                                 </Button>
                               </Link>
-                              <Button variant="ghost" size="icon" aria-label={`Edit ${ci.title}`} data-testid={`button-edit-${ci.id}`}><Edit className="h-3.5 w-3.5" /></Button>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                aria-label={`Edit ${ci.title}`}
+                                data-testid={`button-edit-${ci.id}`}
+                                onClick={() => {
+                                  setEditTarget(ci);
+                                  setEditTitle(ci.title || "");
+                                  setEditDesc(ci.description || "");
+                                  setEditType(ci.type || "pdf");
+                                }}
+                              >
+                                <Edit className="h-3.5 w-3.5" />
+                              </Button>
                               <Button variant="ghost" size="icon" aria-label={`Delete ${ci.title}`} onClick={() => setShowDelete(ci.id)} data-testid={`button-delete-${ci.id}`}>
                                 <Trash2 className="h-3.5 w-3.5 text-destructive" />
                               </Button>
@@ -543,12 +666,67 @@ export default function TeacherCourseDetail() {
               </div>
             </TabsContent>
 
-            <TabsContent value="assessments" className="mt-4">
-              <Card>
-                <CardContent className="p-8 text-center text-sm text-muted-foreground">
-                  Assessment management will be available here. You can create quizzes, assignments, and exams for this course.
-                </CardContent>
-              </Card>
+            <TabsContent value="assessments" className="mt-4 space-y-4">
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <p className="text-sm text-muted-foreground">
+                  {(assessmentsData ?? []).length} assessment{(assessmentsData ?? []).length !== 1 ? "s" : ""} for this course
+                </p>
+                <Button
+                  size="sm"
+                  className="gap-1.5 rounded-full"
+                  onClick={() => setShowCreateAssessment(true)}
+                  data-testid="button-create-assessment"
+                >
+                  <Plus className="h-3.5 w-3.5" /> New Assessment
+                </Button>
+              </div>
+              <div className="rounded-md border">
+                <table className="w-full" aria-label="Course assessments">
+                  <thead>
+                    <tr className="border-b bg-primary text-primary-foreground">
+                      <th scope="col" className="text-left text-xs font-medium p-3">Title</th>
+                      <th scope="col" className="text-left text-xs font-medium p-3">Type</th>
+                      <th scope="col" className="text-left text-xs font-medium p-3 hidden sm:table-cell">Duration</th>
+                      <th scope="col" className="text-left text-xs font-medium p-3 hidden md:table-cell">Due Date</th>
+                      <th scope="col" className="text-right text-xs font-medium p-3">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(assessmentsData ?? []).map((a: any, i: number) => (
+                      <tr key={a.id} className={`border-b border-border/60 ${i % 2 === 1 ? "bg-secondary/30" : ""}`} data-testid={`row-assessment-${a.id}`}>
+                        <td className="p-3 text-sm font-medium">{a.title}</td>
+                        <td className="p-3">
+                          <Badge variant="outline" className="capitalize text-xs">{a.type}</Badge>
+                        </td>
+                        <td className="p-3 text-xs text-muted-foreground hidden sm:table-cell">
+                          {a.durationMinutes} min · {a.questionCount ?? (a.questions?.length || 0)} Qs
+                        </td>
+                        <td className="p-3 text-xs text-muted-foreground hidden md:table-cell">
+                          {a.dueDate ? new Date(a.dueDate).toLocaleDateString() : "—"}
+                        </td>
+                        <td className="p-3 text-right">
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label={`Delete ${a.title}`}
+                            disabled={deleteAssessmentMutation.isPending}
+                            onClick={() => deleteAssessmentMutation.mutate(a.id)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5 text-destructive" />
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                    {(assessmentsData ?? []).length === 0 && (
+                      <tr>
+                        <td colSpan={5} className="p-8 text-center text-sm text-muted-foreground">
+                          No assessments created for this course yet.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </TabsContent>
           </Tabs>
         </div>
@@ -667,6 +845,123 @@ export default function TeacherCourseDetail() {
                 {uploadMutation.isPending ? <><Loader2 className="h-4 w-4 animate-spin mr-1" /> Uploading...</> : "Upload & Convert"}
               </Button>
             )}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Edit Content Dialog */}
+      <Dialog open={!!editTarget} onOpenChange={(o) => { if (!o) setEditTarget(null); }}>
+        <DialogContent className="sm:max-w-[500px]">
+          <DialogHeader>
+            <DialogTitle className="font-serif">Edit Content</DialogTitle>
+            <DialogDescription>Update the title, description, or material type.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="edit-content-title">Title</Label>
+              <Input
+                id="edit-content-title"
+                value={editTitle}
+                onChange={(e) => setEditTitle(e.target.value)}
+                data-testid="input-edit-content-title"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="edit-content-type">Type</Label>
+              <Select value={editType} onValueChange={setEditType}>
+                <SelectTrigger id="edit-content-type"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="pdf">PDF Document</SelectItem>
+                  <SelectItem value="video">Video</SelectItem>
+                  <SelectItem value="audio">Audio</SelectItem>
+                  <SelectItem value="presentation">Presentation</SelectItem>
+                  <SelectItem value="document">Document</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="edit-content-desc">Description</Label>
+              <Textarea
+                id="edit-content-desc"
+                value={editDesc}
+                onChange={(e) => setEditDesc(e.target.value)}
+                rows={3}
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setEditTarget(null)}>Cancel</Button>
+              <Button
+                disabled={!editTitle.trim() || editContentMutation.isPending}
+                onClick={() => editContentMutation.mutate()}
+                data-testid="button-save-edit-content"
+              >
+                {editContentMutation.isPending ? "Saving..." : "Save Changes"}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Create Assessment Dialog */}
+      <Dialog open={showCreateAssessment} onOpenChange={setShowCreateAssessment}>
+        <DialogContent className="sm:max-w-[480px]">
+          <DialogHeader>
+            <DialogTitle className="font-serif">New Assessment</DialogTitle>
+            <DialogDescription>Add a quiz, assignment, or exam for {co.course.code}.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="assess-title">Title</Label>
+              <Input
+                id="assess-title"
+                placeholder="e.g., ML Quiz 2: Attention & Regularization"
+                value={assessTitle}
+                onChange={(e) => setAssessTitle(e.target.value)}
+                data-testid="input-assessment-title"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <Label htmlFor="assess-type">Type</Label>
+                <Select value={assessType} onValueChange={(v) => setAssessType(v as any)}>
+                  <SelectTrigger id="assess-type"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="quiz">Quiz</SelectItem>
+                    <SelectItem value="assignment">Assignment</SelectItem>
+                    <SelectItem value="exam">Exam</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="assess-duration">Duration (min)</Label>
+                <Input
+                  id="assess-duration"
+                  type="number"
+                  min={5}
+                  value={assessDuration}
+                  onChange={(e) => setAssessDuration(e.target.value)}
+                />
+              </div>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="assess-due">Due Date</Label>
+              <Input
+                id="assess-due"
+                type="date"
+                value={assessDueDate}
+                onChange={(e) => setAssessDueDate(e.target.value)}
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setShowCreateAssessment(false)}>Cancel</Button>
+              <Button
+                disabled={!assessTitle.trim() || createAssessmentMutation.isPending}
+                onClick={() => createAssessmentMutation.mutate()}
+                data-testid="button-save-assessment"
+              >
+                {createAssessmentMutation.isPending ? "Creating..." : "Create Assessment"}
+              </Button>
+            </div>
           </div>
         </DialogContent>
       </Dialog>
