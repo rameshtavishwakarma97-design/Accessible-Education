@@ -13,6 +13,8 @@ import {
   adaptRequestSchema,
   reviewAdaptationSchema,
   examCoachEvaluateSchema,
+  deriveFormatStatuses,
+  deriveReadyFormats,
   type SupportedLanguage,
   type CanonicalLessonGraph,
   type LanguageAdaptation,
@@ -1062,27 +1064,24 @@ export async function registerRoutes(
         publishStatus: effectivePublishStatus,
         uploadedBy: uploadedBy as string,
       });
+      const isReviewer = req.user!.role === "teacher" || req.user!.role === "admin";
       const enriched = list.map((item) => {
-          const formats: string[] = [];
-          if (item.transcriptStatus === 'COMPLETED') formats.push('transcript');
-          if (item.simplifiedStatus === 'COMPLETED' || item.simplifiedStatus === 'READYFORREVIEW') formats.push('simplified');
-          if (item.audioStatus === 'COMPLETED') formats.push('audio');
-          if (item.highContrastStatus === 'COMPLETED') formats.push('high_contrast');
-          if (item.brailleStatus === 'COMPLETED') formats.push('braille');
+          const formatStatuses = deriveFormatStatuses(item, { forReviewer: isReviewer });
+          const formats = deriveReadyFormats(item, { forReviewer: isReviewer });
 
-          const t1Done = item.transcriptStatus === 'COMPLETED' && item.audioStatus === 'COMPLETED';
-          const t1Active = item.transcriptStatus === 'PENDING' || item.audioStatus === 'PENDING' || 
-                           item.publishStatus === 'converting';
-          const t2Done = (item.simplifiedStatus === 'COMPLETED' || item.simplifiedStatus === 'READYFORREVIEW') &&
-                         item.highContrastStatus === 'COMPLETED';
-          const t2Active = item.simplifiedStatus === 'PENDING' || item.highContrastStatus === 'PENDING';
+          const t1Done = formatStatuses.transcript === "COMPLETED" && formatStatuses.audio === "COMPLETED";
+          const t1Active = item.transcriptStatus === "PENDING" || item.audioStatus === "PENDING" ||
+                           item.publishStatus === "converting";
+          const t2Done = (formatStatuses.simplified === "COMPLETED" || formatStatuses.simplified === "READYFORREVIEW") &&
+                         formatStatuses.high_contrast === "COMPLETED";
+          const t2Active = item.simplifiedStatus === "PENDING" || item.highContrastStatus === "PENDING";
 
           const conversionProgress = {
-            tier1: t1Done ? 'completed' : t1Active ? 'in_progress' : 'pending',
-            tier2: t2Done ? 'completed' : t2Active ? 'in_progress' : 'pending',
+            tier1: t1Done ? "completed" : t1Active ? "in_progress" : "pending",
+            tier2: t2Done ? "completed" : t2Active ? "in_progress" : "pending",
           };
 
-          return { ...item, formats, conversionProgress };
+          return { ...item, formats, formatStatuses, conversionProgress };
         });
         res.json(enriched);
     } catch (error: any) {
@@ -1098,7 +1097,12 @@ export async function registerRoutes(
       if (req.user!.role === "student" && item.publishStatus !== "published") {
         return res.status(403).json({ message: "This lesson is awaiting faculty review and approval." });
       }
-      res.json(item);
+      const isReviewer = req.user!.role === "teacher" || req.user!.role === "admin";
+      res.json({
+        ...item,
+        formats: deriveReadyFormats(item, { forReviewer: isReviewer }),
+        formatStatuses: deriveFormatStatuses(item, { forReviewer: isReviewer }),
+      });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
@@ -1470,7 +1474,13 @@ export async function registerRoutes(
         courseOfferingId: courseOfferingId as string,
         publishStatus: "published",
       });
-      res.json(list);
+      res.json(
+        list.map((item) => ({
+          ...item,
+          formats: deriveReadyFormats(item, { forReviewer: false }),
+          formatStatuses: deriveFormatStatuses(item, { forReviewer: false }),
+        }))
+      );
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
@@ -1976,15 +1986,96 @@ export async function registerRoutes(
           : typeof req.body?.title === "string" && req.body.title.trim()
             ? req.body.title.trim().slice(0, 120)
             : `Direct: ${resolvedRecipients.map((r) => r.name).join(", ")}`;
+      const courseOfferingId =
+        typeof req.body?.courseOfferingId === "string" && req.body.courseOfferingId.trim()
+          ? req.body.courseOfferingId.trim()
+          : undefined;
+
+      const expectedMemberIds = Array.from(
+        new Set([creator.id, ...resolvedRecipients.map((u) => u.id)])
+      ).sort();
+
+      // Resume existing direct thread with the exact same member set instead of creating duplicates
+      if (!courseOfferingId) {
+        const existingThreads = await storage.listThreads({ participantId: creator.id });
+        const duplicateThread = existingThreads.find((t: any) => {
+          if (t.scope !== "direct") return false;
+          const memberIds = Array.from(
+            new Set(
+              ((t.participants as any[]) || [])
+                .map((p: any) => (typeof p === "string" ? p : p?.id))
+                .filter(Boolean)
+            )
+          ).sort();
+          return (
+            memberIds.length === expectedMemberIds.length &&
+            memberIds.every((id, idx) => id === expectedMemberIds[idx])
+          );
+        });
+
+        if (duplicateThread) {
+          if (initialMessage) {
+            await storage.createMessage({
+              threadId: duplicateThread.id,
+              senderId: creator.id,
+              senderName: creator.name,
+              senderRole: creator.role,
+              content: initialMessage.slice(0, 5000),
+              type: "text",
+              read: false,
+            });
+            await storage.updateThread(duplicateThread.id, {
+              lastMessage: initialMessage.slice(0, 200),
+              lastMessageTime: new Date(),
+              unreadCount: (duplicateThread.unreadCount || 0) + 1,
+            });
+          }
+          return res.status(200).json({
+            ...duplicateThread,
+            reused: true,
+            unreadCount: 0,
+          });
+        }
+      }
+
+      const participantSetKey = (list: Array<{ id?: string }>) =>
+        Array.from(new Set(list.map((p) => p.id).filter(Boolean))).sort().join(",");
+      const desiredKey = participantSetKey(participants);
+
+      if (!req.body?.courseOfferingId) {
+        const existingThreads = await storage.listThreads({ userId: creator.id });
+        const duplicate = existingThreads.find(
+          (t: any) =>
+            !t.courseOfferingId &&
+            Array.isArray(t.participants) &&
+            participantSetKey(t.participants) === desiredKey
+        );
+        if (duplicate) {
+          const now = new Date();
+          if (initialMessage) {
+            await storage.createMessage({
+              threadId: duplicate.id,
+              senderId: creator.id,
+              senderName: creator.name,
+              senderRole: creator.role,
+              content: initialMessage.slice(0, 5000),
+              type: "text",
+              read: false,
+            });
+          }
+          const updated = await storage.updateThread(duplicate.id, {
+            ...(subject && !duplicate.courseName ? { courseName: subject } : {}),
+            ...(initialMessage ? { lastMessage: initialMessage.slice(0, 200), lastMessageTime: now } : {}),
+          });
+          return res.status(200).json({ ...(updated || duplicate), unreadCount: 0, resumed: true });
+        }
+      }
 
       const now = new Date();
       const thread = await storage.createThread({
         instituteId: creator.instituteId || undefined,
-        scope: req.body?.courseOfferingId ? "course" : "direct",
-        courseOfferingId:
-          typeof req.body?.courseOfferingId === "string" && req.body.courseOfferingId.trim()
-            ? req.body.courseOfferingId.trim()
-            : undefined,
+        scope: courseOfferingId ? "course" : "direct",
+        courseOfferingId,
         courseName: subject,
         participants,
         lastMessage: initialMessage || "Conversation started",
@@ -2429,7 +2520,11 @@ export async function registerRoutes(
 
       res.json({
         courses: coursesData.filter(Boolean),
-        recentContent: allContent.slice(0, 5),
+        recentContent: allContent.slice(0, 5).map((item) => ({
+          ...item,
+          formats: deriveReadyFormats(item, { forReviewer: false }),
+          formatStatuses: deriveFormatStatuses(item, { forReviewer: false }),
+        })),
         upcomingAssessments: allAssessments.slice(0, 5),
         announcements: recentAnnouncements.slice(0, 5),
       });
@@ -2945,6 +3040,7 @@ export async function registerRoutes(
           ...(publishStatusUpdate ? { publishStatus: publishStatusUpdate } : {}),
           ...(simplifiedStatusUpdate ? { simplifiedStatus: simplifiedStatusUpdate } : {}),
         };
+        updatePayload.formats = deriveReadyFormats({ ...item, ...updatePayload }, { forReviewer: false });
 
         const updatedItem = await storage.updateContentItem(id, updatePayload);
 

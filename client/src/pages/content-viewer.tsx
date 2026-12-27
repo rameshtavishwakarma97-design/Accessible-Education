@@ -501,10 +501,10 @@ export default function ContentViewer() {
         ? `/student/courses/${ci.courseOfferingId}`
         : "/student/courses";
 
-  const knownFormats = ["transcript", "simplified", "audio", "highContrast", "braille"];
-  const legacyKeys = Object.keys((ci.availableFormats as Record<string, any>) || {});
-  const allFormatKeys = ["bilingual", "coach", "original", ...knownFormats, ...legacyKeys];
+  const knownFormats = ["transcript", "audio", "highContrast", "braille"];
+  const allFormatKeys = ["original", ...knownFormats];
   const formatKeys = allFormatKeys.filter((f, i) => allFormatKeys.indexOf(f) === i);
+  const isPrimaryMode = selectedFormat === "bilingual" || selectedFormat === "coach";
 
   const handleFormatSwitch = (nextFormat: string) => {
     setIsFormatSwitching(true);
@@ -532,19 +532,20 @@ export default function ContentViewer() {
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           {/* Primary workspace switch pills */}
-          <div className="hidden md:flex items-center gap-1 rounded-full bg-secondary p-1" role="tablist" aria-label="Study mode">
+          <div className="flex items-center gap-1 rounded-full bg-secondary p-1" role="tablist" aria-label="Study mode">
             <button
               type="button"
               role="tab"
               aria-selected={selectedFormat === "bilingual"}
               onClick={() => handleFormatSwitch("bilingual")}
-              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors ${
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 sm:px-3.5 py-1.5 text-xs font-medium transition-colors ${
                 selectedFormat === "bilingual"
                   ? "bg-card text-foreground border border-border"
                   : "text-muted-foreground hover:text-foreground"
               }`}
+              data-testid="tab-bilingual-study"
             >
               <Languages className="h-3.5 w-3.5" aria-hidden="true" />
               Bilingual Study
@@ -554,20 +555,28 @@ export default function ContentViewer() {
               role="tab"
               aria-selected={selectedFormat === "coach"}
               onClick={() => handleFormatSwitch("coach")}
-              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors ${
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 sm:px-3.5 py-1.5 text-xs font-medium transition-colors ${
                 selectedFormat === "coach"
                   ? "bg-card text-foreground border border-border"
                   : "text-muted-foreground hover:text-foreground"
               }`}
+              data-testid="tab-exam-coach"
             >
               <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
               Exam Coach
             </button>
           </div>
 
-          <Select value={selectedFormat} onValueChange={handleFormatSwitch}>
-            <SelectTrigger className="w-[160px] h-10 text-xs rounded-full" data-testid="select-format" aria-label="Content format">
-              <SelectValue />
+          <Select
+            value={isPrimaryMode ? "" : selectedFormat}
+            onValueChange={handleFormatSwitch}
+          >
+            <SelectTrigger
+              className="w-[168px] h-10 text-xs rounded-full"
+              data-testid="select-format"
+              aria-label="More file formats"
+            >
+              <SelectValue placeholder="More formats" />
             </SelectTrigger>
             <SelectContent>
               {formatKeys.map((f) => (

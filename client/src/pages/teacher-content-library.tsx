@@ -205,13 +205,15 @@ export default function TeacherContentLibrary() {
                             <FormatChips
                               formats={ci.formats || []}
                               size="small"
-                              statuses={{
-                                transcript:    ci.transcriptStatus   || 'PENDING',
-                                simplified:    ci.simplifiedStatus   || 'PENDING',
-                                audio:         ci.audioStatus        || 'PENDING',
-                                high_contrast: ci.highContrastStatus || 'PENDING',
-                                braille:       ci.brailleStatus      || 'PENDING',
-                              }}
+                              statuses={
+                                ci.formatStatuses || {
+                                  transcript:    ci.transcriptStatus   || 'PENDING',
+                                  simplified:    ci.simplifiedStatus   || 'PENDING',
+                                  audio:         ci.audioStatus        || 'PENDING',
+                                  high_contrast: ci.highContrastStatus || 'PENDING',
+                                  braille:       ci.brailleStatus      || 'PENDING',
+                                }
+                              }
                             />
                           </td>
                           <td className="p-3">

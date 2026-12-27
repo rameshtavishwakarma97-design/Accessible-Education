@@ -472,3 +472,76 @@ export const examCoachEvaluateSchema = z.object({
   inputMode: z.enum(["text", "voice"]).default("text"),
   durationSec: z.number().int().min(0).max(3600).optional(),
 });
+
+export function deriveFormatStatuses(
+  item: any,
+  options?: { forReviewer?: boolean }
+): Record<string, string> {
+  const isReady = (s?: string | null) => s === "COMPLETED" || s === "APPROVED";
+  const avail = (item?.availableFormats as Record<string, any> | null) || {};
+  const adaptations =
+    (item?.languageAdaptations as Record<string, LanguageAdaptation> | null) || {};
+  const adaptationValues = Object.values(adaptations).filter(Boolean);
+  const approvedAdaptations = adaptationValues.filter((a) => a.status === "APPROVED");
+  const hasApprovedAdaptation = approvedAdaptations.length > 0;
+  const hasReviewableAdaptation = adaptationValues.some(
+    (a) => a.status === "APPROVED" || a.status === "READY_FOR_REVIEW"
+  );
+  const hasCanonicalGraph = Boolean((item?.canonicalGraph as any)?.extractedPages?.length);
+  const legacyFormats: string[] = Array.isArray(item?.formats) ? item.formats : [];
+
+  const resolve = (
+    primaryStatus: string | null | undefined,
+    availKey: string,
+    legacyKey: string,
+    extraReady: boolean
+  ): string => {
+    if (isReady(primaryStatus) || isReady(avail[availKey]?.status) || extraReady) {
+      return "COMPLETED";
+    }
+    if (primaryStatus === "READYFORREVIEW" || avail[availKey]?.status === "READYFORREVIEW") {
+      return options?.forReviewer ? "READYFORREVIEW" : "PENDING";
+    }
+    if (primaryStatus === "FAILED" || avail[availKey]?.status === "FAILED") return "FAILED";
+    if (primaryStatus === "IN_PROGRESS" || primaryStatus === "CONVERTING") return primaryStatus;
+    if (legacyFormats.includes(legacyKey)) return "COMPLETED";
+    return "PENDING";
+  };
+
+  const hasDerivedAudio = approvedAdaptations.some((a) => isReady(a.derivedAssets?.audioStatus));
+  const hasDerivedBraille = approvedAdaptations.some((a) => isReady(a.derivedAssets?.brailleStatus));
+
+  return {
+    transcript: resolve(item?.transcriptStatus, "transcript", "transcript", hasCanonicalGraph),
+    simplified: resolve(
+      item?.simplifiedStatus,
+      "simplified",
+      "simplified",
+      options?.forReviewer ? hasReviewableAdaptation : hasApprovedAdaptation
+    ),
+    audio: resolve(item?.audioStatus, "audio", "audio", hasDerivedAudio),
+    high_contrast: resolve(
+      item?.highContrastStatus,
+      "highContrast",
+      "high_contrast",
+      isReady(avail.high_contrast?.status)
+    ),
+    braille: resolve(item?.brailleStatus, "braille", "braille", hasDerivedBraille),
+  };
+}
+
+export function deriveReadyFormats(
+  item: any,
+  options?: { forReviewer?: boolean }
+): string[] {
+  const statuses = deriveFormatStatuses(item, options);
+  const formats: string[] = ["original"];
+  const keys = ["transcript", "simplified", "audio", "high_contrast", "braille"] as const;
+  for (const key of keys) {
+    const s = statuses[key];
+    if (s === "COMPLETED" || s === "APPROVED" || (options?.forReviewer && s === "READYFORREVIEW")) {
+      formats.push(key);
+    }
+  }
+  return formats;
+}

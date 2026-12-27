@@ -19,6 +19,7 @@ import {
 } from "./aiRouter";
 import {
   SUPPORTED_LANGUAGES,
+  deriveReadyFormats,
   type CanonicalLessonGraph,
   type LanguageAdaptation,
   type SupportedLanguage,
@@ -291,8 +292,13 @@ async function processIngestionJob(job: ConversionJob): Promise<void> {
     await storage.updateContentItem(item.id, { audioStatus: "FAILED" });
   }
 
-  // 4. Gate publication behind faculty review
-  await storage.updateContentItem(item.id, { publishStatus: "review_required" });
+  // 4. Gate publication behind faculty review and sync derived formats array
+  const refreshedItem = await storage.getContentItem(item.id);
+  const syncedFormats = deriveReadyFormats(refreshedItem || item, { forReviewer: true });
+  await storage.updateContentItem(item.id, {
+    publishStatus: "review_required",
+    formats: syncedFormats,
+  });
   await storage.updateConversionJob(job.id, {
     status: "ready_for_review",
     outputPath: `adaptation:${targetLang}`,

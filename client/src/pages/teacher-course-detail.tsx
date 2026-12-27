@@ -425,7 +425,13 @@ export default function TeacherCourseDetail() {
                             </div>
                           </td>
                           <td className="p-3 text-xs text-muted-foreground capitalize hidden sm:table-cell">{ci.type}</td>
-                          <td className="p-3 hidden md:table-cell"><FormatChips formats={ci.formats || []} size="small" /></td>
+                          <td className="p-3 hidden md:table-cell">
+                            <FormatChips
+                              formats={ci.formats || []}
+                              statuses={ci.formatStatuses || {}}
+                              size="small"
+                            />
+                          </td>
                           <td className="p-3">
                             <div className="flex items-center gap-1.5">
                               {(ci.publishStatus === "converting" || ci.publishStatus === "draft") && (

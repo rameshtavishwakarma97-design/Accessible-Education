@@ -462,7 +462,7 @@ export function BilingualReader({
 
             <div className="space-y-1.5">
               <label htmlFor="reader-depth" className="block text-xs font-medium text-muted-foreground">
-                Reading Depth
+                Reading Depth ({SUPPORTED_LANGUAGES[selectedLang].name})
               </label>
               <Select
                 value={readingDepth}
@@ -473,7 +473,9 @@ export function BilingualReader({
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="original">Standard text</SelectItem>
-                  <SelectItem value="simplified">Simplified notes</SelectItem>
+                  <SelectItem value="simplified">
+                    Simplified notes ({SUPPORTED_LANGUAGES[selectedLang].name})
+                  </SelectItem>
                 </SelectContent>
               </Select>
             </div>

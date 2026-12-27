@@ -381,7 +381,11 @@ export default function StudentDashboard() {
                               </div>
                             </div>
                             <div className="flex items-center gap-3 pl-12 sm:pl-0 shrink-0">
-                              <FormatChips formats={ci.formats || []} size="small" />
+                              <FormatChips
+                                formats={ci.formats || []}
+                                statuses={ci.formatStatuses || {}}
+                                size="small"
+                              />
                               <ChevronRight className="h-4 w-4 text-muted-foreground hidden sm:block" aria-hidden="true" />
                             </div>
                           </div>

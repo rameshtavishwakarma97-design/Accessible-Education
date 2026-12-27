@@ -1,5 +1,5 @@
 import { fetchWithAuth } from "@/lib/queryClient";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { TopBar } from "@/components/top-bar";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -22,8 +22,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useAuth } from "@/lib/auth-context";
+import { useAccessibility } from "@/lib/accessibility-context";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Send, Loader2, Plus } from "lucide-react";
+import { Send, Loader2, Plus, Search, Mic, Square, Volume2, VolumeX } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 
 function formatTimeAgo(dateString: string): string {
@@ -42,14 +43,20 @@ function formatTimeAgo(dateString: string): string {
 
 export default function MessagesPage() {
   const { user } = useAuth();
+  const { preferences } = useAccessibility();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [selectedThread, setSelectedThread] = useState<string>("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [filterMode, setFilterMode] = useState<"all" | "unread">("all");
   const [newMessage, setNewMessage] = useState("");
   const [composeOpen, setComposeOpen] = useState(false);
   const [recipientId, setRecipientId] = useState("");
   const [subject, setSubject] = useState("");
   const [initialMessage, setInitialMessage] = useState("");
+  const [isDictating, setIsDictating] = useState(false);
+  const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
+  const recognitionRef = useRef<any>(null);
 
   const { data: threadsData, isLoading } = useQuery({
     queryKey: ["threads"],
@@ -64,8 +71,114 @@ export default function MessagesPage() {
   });
 
   const threads: any[] = threadsData ?? [];
-  const activeThread = selectedThread || threads[0]?.id || "";
+  const filteredThreads = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return threads.filter((t: any) => {
+      if (filterMode === "unread" && (t.unreadCount || 0) <= 0) return false;
+      if (!q) return true;
+      const participantNames = (t.participants || [])
+        .map((p: any) => (typeof p === "string" ? p : p?.name || ""))
+        .join(" ")
+        .toLowerCase();
+      return (
+        String(t.courseName || t.title || "").toLowerCase().includes(q) ||
+        String(t.lastMessage || "").toLowerCase().includes(q) ||
+        participantNames.includes(q)
+      );
+    });
+  }, [threads, searchQuery, filterMode]);
+
+  const activeThread =
+    (filteredThreads.some((t: any) => t.id === selectedThread)
+      ? selectedThread
+      : filteredThreads[0]?.id) ||
+    selectedThread ||
+    threads[0]?.id ||
+    "";
   const thread = threads.find((t: any) => t.id === activeThread);
+
+  const stopSpeech = useCallback(() => {
+    try {
+      window.speechSynthesis?.cancel();
+    } catch {
+      // ignore
+    }
+    setSpeakingMessageId(null);
+  }, []);
+
+  const toggleReadAloud = useCallback(
+    (msg: any) => {
+      if (speakingMessageId === msg.id) {
+        stopSpeech();
+        return;
+      }
+      if (!("speechSynthesis" in window)) {
+        toast({ title: "Read aloud unavailable", description: "Speech synthesis is not supported in this browser." });
+        return;
+      }
+      stopSpeech();
+      const utterance = new SpeechSynthesisUtterance(`${msg.senderName} says: ${msg.content}`);
+      utterance.lang = preferences.primaryLanguage === "hi" ? "hi-IN" : "en-IN";
+      utterance.rate = preferences.ttsSpeed || 1;
+      utterance.onend = () => setSpeakingMessageId(null);
+      utterance.onerror = () => setSpeakingMessageId(null);
+      setSpeakingMessageId(msg.id);
+      window.speechSynthesis.speak(utterance);
+    },
+    [preferences.primaryLanguage, preferences.ttsSpeed, speakingMessageId, stopSpeech, toast]
+  );
+
+  const toggleDictation = useCallback(() => {
+    if (isDictating) {
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // ignore
+      }
+      setIsDictating(false);
+      return;
+    }
+    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SR) {
+      toast({ title: "Voice typing unavailable", description: "Use the text box to type your reply." });
+      return;
+    }
+    stopSpeech();
+    window.dispatchEvent(new CustomEvent("accessed-audio-pause"));
+    const rec = new SR();
+    rec.lang = preferences.primaryLanguage === "hi" ? "hi-IN" : "en-IN";
+    rec.continuous = false;
+    rec.interimResults = false;
+    rec.onresult = (event: any) => {
+      const transcript = String(event.results?.[0]?.[0]?.transcript || "").trim();
+      if (transcript) {
+        setNewMessage((prev) => (prev ? `${prev} ${transcript}` : transcript));
+      }
+    };
+    rec.onerror = () => setIsDictating(false);
+    rec.onend = () => setIsDictating(false);
+    recognitionRef.current = rec;
+    try {
+      rec.start();
+      setIsDictating(true);
+    } catch {
+      setIsDictating(false);
+    }
+  }, [isDictating, preferences.primaryLanguage, stopSpeech, toast]);
+
+  useEffect(() => {
+    const onPause = () => stopSpeech();
+    window.addEventListener("accessed-audio-pause", onPause);
+    return () => {
+      window.removeEventListener("accessed-audio-pause", onPause);
+      stopSpeech();
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // ignore
+      }
+    };
+  }, [stopSpeech]);
 
   const { data: messagesData } = useQuery({
     queryKey: ["thread-messages", activeThread],
@@ -110,12 +223,15 @@ export default function MessagesPage() {
     },
     onSuccess: (created) => {
       queryClient.invalidateQueries({ queryKey: ["threads"] });
+      queryClient.invalidateQueries({ queryKey: ["thread-messages", created.id] });
       setSelectedThread(created.id);
       setRecipientId("");
       setSubject("");
       setInitialMessage("");
       setComposeOpen(false);
-      toast({ title: "Conversation started" });
+      toast({
+        title: created.reused ? "Opened existing conversation" : "Conversation started",
+      });
     },
     onError: (err: Error) => {
       toast({ title: "Could not start conversation", description: err.message, variant: "destructive" });
@@ -243,38 +359,100 @@ export default function MessagesPage() {
             className="grid grid-cols-1 md:grid-cols-12 gap-5 flex-1 min-h-0"
             style={{ maxHeight: "calc(100vh - 180px)" }}
           >
-            <aside className="md:col-span-4 space-y-2 overflow-auto pr-1">
-              <h2 className="font-mono text-xs text-muted-foreground mb-2">Conversations</h2>
-              {threads.map((t: any) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setSelectedThread(t.id)}
-                  className={`w-full text-left rounded-xl border p-3.5 space-y-1 transition-colors ${
-                    activeThread === t.id
-                      ? "border-primary bg-accent"
-                      : "border-border bg-card hover:bg-secondary/60"
-                  }`}
-                  data-testid={`thread-${t.id}`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-medium text-foreground truncate">
-                      {t.courseName || t.title || "Thread"}
-                    </span>
-                    {(t.unreadCount || 0) > 0 && (
-                      <Badge className="text-xs font-mono bg-primary text-primary-foreground">
-                        {t.unreadCount}
-                      </Badge>
-                    )}
+            <aside className="md:col-span-4 space-y-2.5 overflow-auto pr-1">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="font-mono text-xs text-muted-foreground">
+                    Conversations ({filteredThreads.length})
+                  </h2>
+                  <div className="flex items-center gap-1 rounded-full bg-secondary p-0.5" role="group" aria-label="Filter conversations">
+                    <button
+                      type="button"
+                      onClick={() => setFilterMode("all")}
+                      className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                        filterMode === "all" ? "bg-card text-foreground border border-border" : "text-muted-foreground"
+                      }`}
+                      data-testid="button-filter-all-threads"
+                    >
+                      All
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFilterMode("unread")}
+                      className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                        filterMode === "unread" ? "bg-card text-foreground border border-border" : "text-muted-foreground"
+                      }`}
+                      data-testid="button-filter-unread-threads"
+                    >
+                      Unread
+                    </button>
                   </div>
-                  <p className="text-xs text-muted-foreground truncate">{t.lastMessage}</p>
-                  <p className="font-mono text-xs text-muted-foreground">
-                    {t.lastMessageTime ? formatTimeAgo(t.lastMessageTime) : ""}
-                  </p>
-                </button>
-              ))}
-              {threads.length === 0 && (
-                <p className="text-sm text-muted-foreground text-center py-6">No conversations</p>
+                </div>
+                <div className="relative">
+                  <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+                  <Input
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search faculty, course, or chat..."
+                    className="h-9 pl-8 text-xs rounded-full bg-card"
+                    aria-label="Search conversations"
+                    data-testid="input-search-threads"
+                  />
+                </div>
+              </div>
+              <div
+                role="listbox"
+                aria-label="Conversation list"
+                onKeyDown={(e) => {
+                  if (filteredThreads.length === 0) return;
+                  const idx = filteredThreads.findIndex((t: any) => t.id === activeThread);
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    const next = filteredThreads[(idx + 1) % filteredThreads.length];
+                    if (next) setSelectedThread(next.id);
+                  } else if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    const prev = filteredThreads[(idx - 1 + filteredThreads.length) % filteredThreads.length];
+                    if (prev) setSelectedThread(prev.id);
+                  }
+                }}
+                className="space-y-2"
+              >
+                {filteredThreads.map((t: any) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    role="option"
+                    aria-selected={activeThread === t.id}
+                    onClick={() => setSelectedThread(t.id)}
+                    className={`w-full text-left rounded-xl border p-3.5 space-y-1 transition-colors ${
+                      activeThread === t.id
+                        ? "border-primary bg-accent"
+                        : "border-border bg-card hover:bg-secondary/60"
+                    }`}
+                    data-testid={`thread-${t.id}`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-medium text-foreground truncate">
+                        {t.courseName || t.title || "Thread"}
+                      </span>
+                      {(t.unreadCount || 0) > 0 && (
+                        <Badge className="text-xs font-mono bg-primary text-primary-foreground">
+                          {t.unreadCount}
+                        </Badge>
+                      )}
+                    </div>
+                    <p className="text-xs text-muted-foreground truncate">{t.lastMessage}</p>
+                    <p className="font-mono text-xs text-muted-foreground">
+                      {t.lastMessageTime ? formatTimeAgo(t.lastMessageTime) : ""}
+                    </p>
+                  </button>
+                ))}
+              </div>
+              {filteredThreads.length === 0 && (
+                <p className="text-sm text-muted-foreground text-center py-6">
+                  {searchQuery || filterMode === "unread" ? "No matching conversations" : "No conversations"}
+                </p>
               )}
             </aside>
 
@@ -310,13 +488,30 @@ export default function MessagesPage() {
                                 : "bg-secondary text-foreground"
                             }`}
                           >
-                            <p
-                              className={`text-xs font-medium ${
-                                isOwn ? "text-surface-inverse-accent" : "text-accent-ink"
-                              }`}
-                            >
-                              {m.senderName}
-                            </p>
+                            <div className="flex items-center justify-between gap-2">
+                              <p
+                                className={`text-xs font-medium ${
+                                  isOwn ? "text-surface-inverse-accent" : "text-accent-ink"
+                                }`}
+                              >
+                                {m.senderName}
+                              </p>
+                              {!isOwn && (
+                                <button
+                                  type="button"
+                                  onClick={() => toggleReadAloud(m)}
+                                  aria-label={speakingMessageId === m.id ? "Stop reading message" : `Read message from ${m.senderName} aloud`}
+                                  className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+                                  data-testid={`button-read-message-${m.id}`}
+                                >
+                                  {speakingMessageId === m.id ? (
+                                    <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
+                                  ) : (
+                                    <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                  )}
+                                </button>
+                              )}
+                            </div>
                             <p className="text-sm leading-relaxed">{m.content}</p>
                             <p
                               className={`font-mono text-xs ${
@@ -351,6 +546,21 @@ export default function MessagesPage() {
                         aria-label="Type a message"
                         data-testid="textarea-message"
                       />
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant={isDictating ? "destructive" : "outline"}
+                        className="h-11 w-11 shrink-0 rounded-full"
+                        onClick={toggleDictation}
+                        aria-label={isDictating ? "Stop voice dictation" : "Dictate message"}
+                        data-testid="button-dictate-message"
+                      >
+                        {isDictating ? (
+                          <Square className="h-4 w-4" aria-hidden="true" />
+                        ) : (
+                          <Mic className="h-4 w-4" aria-hidden="true" />
+                        )}
+                      </Button>
                       <Button
                         size="icon"
                         className="h-11 w-11 shrink-0 rounded-full bg-primary text-primary-foreground hover:bg-primary/90"

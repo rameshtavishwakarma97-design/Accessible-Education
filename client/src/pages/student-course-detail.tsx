@@ -186,7 +186,13 @@ export default function StudentCourseDetail() {
                               </Link>
                             </td>
                             <td className="p-3 text-xs text-muted-foreground capitalize hidden sm:table-cell">{ci.type}</td>
-                            <td className="p-3 hidden md:table-cell"><FormatChips formats={ci.formats || []} size="small" /></td>
+                            <td className="p-3 hidden md:table-cell">
+                              <FormatChips
+                                formats={ci.formats || []}
+                                statuses={ci.formatStatuses || {}}
+                                size="small"
+                              />
+                            </td>
                             <td className="p-3 text-xs text-muted-foreground">{formatTimeAgo(ci.updatedAt || ci.createdAt)}</td>
                           </tr>
                         );

@@ -119,13 +119,24 @@ export function FormatChips({
     return null;
   };
 
+  const getTooltip = (label: string, key: string) => {
+    const status = statuses[key];
+    if (status === "COMPLETED" || status === "APPROVED" || formats.includes(key)) {
+      return `${label}: Ready`;
+    }
+    if (status === "READYFORREVIEW") return `${label}: Ready for faculty review`;
+    if (status === "FAILED") return `${label}: Unavailable`;
+    if (status === "IN_PROGRESS" || status === "CONVERTING") return `${label}: Converting`;
+    return `${label}: Not generated`;
+  };
+
   return (
     <div className="flex flex-wrap gap-1">
       {allFormats.map((f) => (
         <Badge
           key={f.key}
           variant="outline"
-          title={statuses[f.key] || 'Pending'}
+          title={getTooltip(f.label, f.key)}
           className={`no-default-active-elevate font-normal transition-colors
             ${size === "small"
               ? "text-[0.6875rem] leading-tight px-1.5 py-0.5"
