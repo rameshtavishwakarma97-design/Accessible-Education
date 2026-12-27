@@ -1,4 +1,32 @@
+import { useEffect, useState } from "react";
 import type { OfflineStudyBundle } from "@shared/lessonContract";
+
+export interface StoredOfflineBundle {
+  key: string;
+  contentId: string;
+  language: string;
+  savedAt: string;
+  bundle: OfflineStudyBundle;
+}
+
+export function useOnlineStatus(): boolean {
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator === "undefined" ? true : navigator.onLine
+  );
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, []);
+
+  return isOnline;
+}
 
 const DB_NAME = "accessed-offline-packs";
 const STORE_NAME = "bundles";
@@ -89,6 +117,29 @@ export async function loadOfflineBundle(
     });
   } catch {
     return null;
+  }
+}
+
+export async function listOfflineBundles(): Promise<StoredOfflineBundle[]> {
+  try {
+    const db = await openOfflineDb();
+    return new Promise((resolve) => {
+      const tx = db.transaction(STORE_NAME, "readonly");
+      const req = tx.objectStore(STORE_NAME).getAll();
+      req.onsuccess = () => {
+        db.close();
+        const rows: StoredOfflineBundle[] = (req.result || []).sort((a: any, b: any) =>
+          String(b.savedAt || "").localeCompare(String(a.savedAt || ""))
+        );
+        resolve(rows);
+      };
+      req.onerror = () => {
+        db.close();
+        resolve([]);
+      };
+    });
+  } catch {
+    return [];
   }
 }
 

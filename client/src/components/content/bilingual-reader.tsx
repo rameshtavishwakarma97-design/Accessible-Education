@@ -29,6 +29,7 @@ import {
   loadOfflineBundle,
   removeOfflineBundle,
   saveOfflineBundle,
+  useOnlineStatus,
 } from "@/lib/offline-store";
 import {
   BookOpen,
@@ -140,6 +141,7 @@ export function BilingualReader({
   const bilingualMode: BilingualDisplayMode = preferences.bilingualMode || "side_by_side";
   const readingDepth: ReadingDepthMode = preferences.readingDepth || "original";
 
+  const isOnline = useOnlineStatus();
   const [selectedTerm, setSelectedTerm] = useState<InlineTermNote | null>(null);
   const [cachedBundle, setCachedBundle] = useState<{ bundle: OfflineStudyBundle; savedAt: string } | null>(null);
   const [savingOffline, setSavingOffline] = useState(false);
@@ -151,18 +153,24 @@ export function BilingualReader({
   // Load any previously saved IndexedDB bundle for offline study
   useEffect(() => {
     let cancelled = false;
-    loadOfflineBundle(contentId, selectedLang).then((found) => {
+    (async () => {
+      let found = await loadOfflineBundle(contentId, selectedLang);
+      if (!found && (!isOnline || isError)) {
+        found = await loadOfflineBundle(contentId);
+      }
       if (!cancelled) {
         setCachedBundle(found);
-        if (isError && found) {
+        if ((!isOnline || isError) && found) {
           setUsingOfflineFallback(true);
+        } else if (isOnline && lessonData) {
+          setUsingOfflineFallback(false);
         }
       }
-    });
+    })();
     return () => {
       cancelled = true;
     };
-  }, [contentId, selectedLang, isError]);
+  }, [contentId, selectedLang, isError, isOnline, lessonData]);
 
   const adaptMutation = useMutation({
     mutationFn: async (targetLanguage: SupportedLanguage) => {
@@ -283,6 +291,7 @@ export function BilingualReader({
   // Automatically generate on-demand translation when user switches to Hindi, Marathi, Tamil, or Bengali
   // on a published lesson (or when a teacher/admin views any lesson)
   const canRequestAdaptation =
+    isOnline &&
     Boolean(user) &&
     Boolean(lessonData) &&
     !usingOfflineFallback &&
@@ -351,6 +360,7 @@ export function BilingualReader({
   // Automatically trigger live translation when switching to an uncached language on a published lesson
   useEffect(() => {
     if (
+      !isOnline ||
       !lessonData ||
       isLoading ||
       selectedLang === "en" ||
@@ -364,7 +374,7 @@ export function BilingualReader({
     if (!canAdapt || autoTriedLangsRef.current.has(attemptKey)) return;
     autoTriedLangsRef.current.add(attemptKey);
     adaptMutation.mutate(selectedLang);
-  }, [contentId, hasSelectedAdaptation, isLoading, isReviewer, lessonData, selectedLang, adaptMutation]);
+  }, [contentId, hasSelectedAdaptation, isLoading, isOnline, isReviewer, lessonData, selectedLang, adaptMutation]);
 
   if (isLoading && !cachedBundle) {
     return (

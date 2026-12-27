@@ -271,7 +271,7 @@ export default function VoiceCommandEngine({
         <div
           role="status"
           aria-live="polite"
-          className="absolute top-12 right-0 rounded-full bg-surface-inverse px-3 py-1.5 text-xs text-surface-inverse-foreground whitespace-nowrap z-50 border border-white/10"
+          className="absolute bottom-14 right-0 max-w-[calc(100vw-2rem)] truncate rounded-full bg-surface-inverse px-3 py-1.5 text-xs text-surface-inverse-foreground z-50 border border-white/10 shadow-md"
         >
           {feedback}
         </div>

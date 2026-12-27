@@ -9,6 +9,7 @@ import {
 } from "@shared/lessonContract";
 import { fetchWithAuth } from "@/lib/queryClient";
 import { useAccessibility } from "@/lib/accessibility-context";
+import { useOnlineStatus } from "@/lib/offline-store";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -20,7 +21,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Loader2, Mic, Square, Send, CheckCircle2, AlertCircle } from "lucide-react";
+import { Loader2, Mic, Square, Send, CheckCircle2, AlertCircle, WifiOff } from "lucide-react";
 
 interface ExamCoachPanelProps {
   contentId: string;
@@ -31,6 +32,7 @@ export function ExamCoachPanel({ contentId, onPauseAudio }: ExamCoachPanelProps)
   const { preferences } = useAccessibility();
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const isOnline = useOnlineStatus();
 
   const [studentLang, setStudentLang] = useState<SupportedLanguage>(
     preferences.primaryLanguage || "hi"
@@ -44,22 +46,47 @@ export function ExamCoachPanel({ contentId, onPauseAudio }: ExamCoachPanelProps)
   const recognitionRef = useRef<any>(null);
   const startedAtRef = useRef<number>(Date.now());
 
+  const cacheKey = `accessed_coach_q:${contentId}:${studentLang}`;
+  const cachedQuestions: ExamCoachQuestion[] = (() => {
+    try {
+      const raw = localStorage.getItem(cacheKey);
+      return raw ? (JSON.parse(raw) as ExamCoachQuestion[]) : [];
+    } catch {
+      return [];
+    }
+  })();
+
   const { data: qData, isLoading: qLoading } = useQuery<{
     contentId: string;
     language: SupportedLanguage;
     questions: ExamCoachQuestion[];
   }>({
     queryKey: ["exam-coach-questions", contentId, studentLang],
-    queryFn: () =>
-      fetchWithAuth(`/api/content/${contentId}/exam-coach/questions?lang=${studentLang}`),
+    queryFn: async () => {
+      const data = await fetchWithAuth(
+        `/api/content/${contentId}/exam-coach/questions?lang=${studentLang}`
+      );
+      try {
+        if (Array.isArray(data?.questions)) {
+          localStorage.setItem(cacheKey, JSON.stringify(data.questions));
+        }
+      } catch {
+        // ignore storage quota errors
+      }
+      return data;
+    },
+    enabled: isOnline,
+    retry: isOnline ? 1 : false,
   });
 
   const { data: attempts = [] } = useQuery<any[]>({
     queryKey: ["exam-coach-attempts", contentId],
     queryFn: () => fetchWithAuth(`/api/content/${contentId}/exam-coach/attempts`),
+    enabled: isOnline,
+    retry: isOnline ? 1 : false,
   });
 
-  const questions = qData?.questions || [];
+  const questions = qData?.questions || cachedQuestions;
   const activeQuestion =
     questions.find((q) => q.id === selectedQuestionId) || questions[0] || null;
 
@@ -235,6 +262,20 @@ export function ExamCoachPanel({ contentId, onPauseAudio }: ExamCoachPanelProps)
             </div>
           </div>
 
+          {!isOnline && (
+            <div
+              role="status"
+              className="flex items-start gap-2.5 rounded-xl border border-primary/30 bg-accent/50 p-3.5 text-xs text-foreground"
+              data-testid="exam-coach-offline-notice"
+            >
+              <WifiOff className="h-4 w-4 text-primary shrink-0 mt-0.5" aria-hidden="true" />
+              <p>
+                You are offline. You can review cached practice questions and draft your answer below,
+                then reconnect to submit for AI grading and English exam phrasing feedback.
+              </p>
+            </div>
+          )}
+
           {questions.length > 1 && (
             <div className="flex flex-wrap gap-2" role="tablist" aria-label="Practice questions">
               {questions.map((q, idx) => {
@@ -330,11 +371,15 @@ export function ExamCoachPanel({ contentId, onPauseAudio }: ExamCoachPanelProps)
                   type="button"
                   size="sm"
                   className="rounded-full bg-primary hover:bg-primary/90 text-primary-foreground min-h-10 px-5 gap-2 text-xs"
-                  disabled={answer.trim().length < 2 || evaluateMutation.isPending}
+                  disabled={!isOnline || answer.trim().length < 2 || evaluateMutation.isPending}
                   onClick={() => evaluateMutation.mutate()}
                   data-testid="button-coach-submit"
                 >
-                  {evaluateMutation.isPending ? (
+                  {!isOnline ? (
+                    <>
+                      <WifiOff className="h-3.5 w-3.5" aria-hidden="true" /> Connect to Grade
+                    </>
+                  ) : evaluateMutation.isPending ? (
                     <>
                       <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> Checking
                     </>

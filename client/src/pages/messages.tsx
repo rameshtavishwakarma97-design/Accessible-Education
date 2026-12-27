@@ -1,12 +1,29 @@
 import { fetchWithAuth } from "@/lib/queryClient";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { TopBar } from "@/components/top-bar";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { useAuth } from "@/lib/auth-context";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Send, Loader2 } from "lucide-react";
+import { Send, Loader2, Plus } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 
 function formatTimeAgo(dateString: string): string {
@@ -29,6 +46,10 @@ export default function MessagesPage() {
   const queryClient = useQueryClient();
   const [selectedThread, setSelectedThread] = useState<string>("");
   const [newMessage, setNewMessage] = useState("");
+  const [composeOpen, setComposeOpen] = useState(false);
+  const [recipientId, setRecipientId] = useState("");
+  const [subject, setSubject] = useState("");
+  const [initialMessage, setInitialMessage] = useState("");
 
   const { data: threadsData, isLoading } = useQuery({
     queryKey: ["threads"],
@@ -36,13 +57,69 @@ export default function MessagesPage() {
     enabled: !!user,
   });
 
+  const { data: contactsData } = useQuery<{ id: string; name: string; role: string; email: string }[]>({
+    queryKey: ["message-contacts"],
+    queryFn: () => fetchWithAuth("/api/messages/contacts"),
+    enabled: !!user && composeOpen,
+  });
+
   const threads: any[] = threadsData ?? [];
   const activeThread = selectedThread || threads[0]?.id || "";
+  const thread = threads.find((t: any) => t.id === activeThread);
 
   const { data: messagesData } = useQuery({
     queryKey: ["thread-messages", activeThread],
     queryFn: () => fetchWithAuth(`/api/threads/${activeThread}/messages`),
     enabled: !!user && !!activeThread,
+  });
+
+  useEffect(() => {
+    if (!user || !activeThread || !thread || (thread.unreadCount ?? 0) <= 0) return;
+    const token = localStorage.getItem("auth_token");
+    fetch(`/api/threads/${activeThread}/read`, {
+      method: "POST",
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    })
+      .then((res) => {
+        if (res.ok) {
+          queryClient.invalidateQueries({ queryKey: ["threads"] });
+          queryClient.invalidateQueries({ queryKey: ["messages-unread"] });
+        }
+      })
+      .catch(() => {});
+  }, [activeThread, thread?.unreadCount, user, queryClient]);
+
+  const createThreadMutation = useMutation({
+    mutationFn: async () => {
+      const token = localStorage.getItem("auth_token");
+      const res = await fetch("/api/threads", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          recipientId,
+          courseName: subject.trim() || undefined,
+          initialMessage: initialMessage.trim(),
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.message || "Could not start conversation");
+      return body;
+    },
+    onSuccess: (created) => {
+      queryClient.invalidateQueries({ queryKey: ["threads"] });
+      setSelectedThread(created.id);
+      setRecipientId("");
+      setSubject("");
+      setInitialMessage("");
+      setComposeOpen(false);
+      toast({ title: "Conversation started" });
+    },
+    onError: (err: Error) => {
+      toast({ title: "Could not start conversation", description: err.message, variant: "destructive" });
+    },
   });
 
   const sendMutation = useMutation({
@@ -56,12 +133,14 @@ export default function MessagesPage() {
         },
         body: JSON.stringify({ content, type: "text" }),
       });
-      if (!res.ok) throw new Error("Failed to send message");
-      return res.json();
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.message || "Failed to send message");
+      return body;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["thread-messages", activeThread] });
       queryClient.invalidateQueries({ queryKey: ["threads"] });
+      queryClient.invalidateQueries({ queryKey: ["messages-unread"] });
       setNewMessage("");
     },
     onError: (err: Error) => {
@@ -69,7 +148,6 @@ export default function MessagesPage() {
     },
   });
 
-  const thread = threads.find((t: any) => t.id === activeThread);
   const threadMessages: any[] = messagesData ?? [];
 
   if (isLoading) {
@@ -86,11 +164,80 @@ export default function MessagesPage() {
   return (
     <div className="flex flex-col h-full bg-background">
       <TopBar title="Messages" breadcrumb="Course Inbox" />
-      <main id="main-content" className="flex-1 overflow-hidden px-5 py-6 sm:px-8">
+      <main id="main-content" className="flex-1 overflow-auto md:overflow-hidden px-4 py-5 sm:px-8 sm:py-6">
         <div className="mx-auto max-w-[1320px] h-full flex flex-col gap-5">
-          <h1 className="font-serif text-2xl sm:text-3xl font-normal tracking-tight text-foreground">
-            Messages
-          </h1>
+          <div className="flex items-center justify-between gap-3">
+            <h1 className="font-serif text-2xl sm:text-3xl font-normal tracking-tight text-foreground">
+              Messages
+            </h1>
+            <Button
+              size="sm"
+              className="rounded-full gap-1.5"
+              onClick={() => setComposeOpen(true)}
+              data-testid="button-new-message"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              New Message
+            </Button>
+            <Dialog open={composeOpen} onOpenChange={setComposeOpen}>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>New Conversation</DialogTitle>
+                  <DialogDescription>
+                    Start a direct message thread with faculty or students.
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="space-y-4 py-2">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="msg-recipient">Recipient</Label>
+                    <Select value={recipientId} onValueChange={setRecipientId}>
+                      <SelectTrigger id="msg-recipient" data-testid="select-message-recipient">
+                        <SelectValue placeholder="Choose a recipient" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {(contactsData ?? []).map((c) => (
+                          <SelectItem key={c.id} value={c.id}>
+                            {c.name} ({c.role})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="msg-subject">Topic or Course (optional)</Label>
+                    <Input
+                      id="msg-subject"
+                      value={subject}
+                      onChange={(e) => setSubject(e.target.value)}
+                      placeholder="e.g. MED101 — Chapter 2 doubt"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="msg-initial">Message</Label>
+                    <Textarea
+                      id="msg-initial"
+                      value={initialMessage}
+                      onChange={(e) => setInitialMessage(e.target.value)}
+                      placeholder="Write your message..."
+                      rows={3}
+                    />
+                  </div>
+                </div>
+                <DialogFooter>
+                  <Button variant="outline" onClick={() => setComposeOpen(false)}>
+                    Cancel
+                  </Button>
+                  <Button
+                    disabled={!recipientId || !initialMessage.trim() || createThreadMutation.isPending}
+                    onClick={() => createThreadMutation.mutate()}
+                    data-testid="button-create-thread"
+                  >
+                    {createThreadMutation.isPending ? "Sending..." : "Send"}
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+          </div>
 
           <div
             className="grid grid-cols-1 md:grid-cols-12 gap-5 flex-1 min-h-0"
@@ -193,6 +340,12 @@ export default function MessagesPage() {
                       <Textarea
                         value={newMessage}
                         onChange={(e) => setNewMessage(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && !e.shiftKey && newMessage.trim() && !sendMutation.isPending) {
+                            e.preventDefault();
+                            sendMutation.mutate(newMessage.trim());
+                          }
+                        }}
                         placeholder="Type a message..."
                         className="min-h-[44px] max-h-[120px] resize-none rounded-xl bg-card"
                         aria-label="Type a message"

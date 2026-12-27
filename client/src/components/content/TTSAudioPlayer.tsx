@@ -32,7 +32,34 @@ export const TTSAudioPlayer: React.FC<TTSAudioPlayerProps> = ({
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
   const [generationError, setGenerationError] = useState(false);
+  const [browserSpeaking, setBrowserSpeaking] = useState(false);
   const [progress, setProgress] = useState(0);
+
+  const toggleBrowserSpeech = () => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    if (browserSpeaking) {
+      window.speechSynthesis.cancel();
+      setBrowserSpeaking(false);
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(script.replace(/\*\*/g, ""));
+    utterance.rate = playbackRate;
+    utterance.onend = () => setBrowserSpeaking(false);
+    utterance.onerror = () => setBrowserSpeaking(false);
+    setBrowserSpeaking(true);
+    window.speechSynthesis.speak(utterance);
+  };
+
+  useEffect(() => {
+    return () => {
+      try {
+        window.speechSynthesis?.cancel();
+      } catch {
+        // ignore
+      }
+    };
+  }, []);
 
   // Load voices on mount
   useEffect(() => {
@@ -147,6 +174,10 @@ export const TTSAudioPlayer: React.FC<TTSAudioPlayerProps> = ({
         audio.pause();
         setIsPlaying(false);
       }
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+        setBrowserSpeaking(false);
+      }
     };
 
     window.addEventListener("voice-command-viewer", handleVoiceCommand);
@@ -259,19 +290,28 @@ export const TTSAudioPlayer: React.FC<TTSAudioPlayerProps> = ({
         </div>
       )}
 
-      {/* Error fallback */}
+      {/* Error / Offline fallback */}
       {generationError && !isGenerating && (
-        <div className="rounded-lg border border-destructive/30 
-                        bg-destructive/10 p-3 text-sm 
-                        text-destructive flex items-center 
-                        justify-between">
-          <span>Audio generation failed.</span>
-          <button
-            onClick={() => generateAudio(selectedVoice)}
-            className="text-xs underline ml-2"
-          >
-            Retry
-          </button>
+        <div className="rounded-lg border border-border bg-secondary/60 p-3.5 text-sm flex flex-wrap items-center justify-between gap-2">
+          <span className="text-foreground">
+            Server audio unavailable (offline or busy). Use built-in device voice instead:
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={toggleBrowserSpeech}
+              className="rounded-full bg-primary text-primary-foreground px-3.5 py-1.5 text-xs font-medium hover:bg-primary/90"
+            >
+              {browserSpeaking ? "Stop Device Voice" : "Play with Device Voice"}
+            </button>
+            <button
+              type="button"
+              onClick={() => generateAudio(selectedVoice)}
+              className="rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium hover:bg-secondary"
+            >
+              Retry Server Audio
+            </button>
+          </div>
         </div>
       )}
 

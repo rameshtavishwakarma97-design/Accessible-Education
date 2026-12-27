@@ -2,6 +2,11 @@
 @tailwind components;
 @tailwind utilities;
 
+html,
+body {
+  overflow-x: clip;
+}
+
 /* User-selected contrast mode also covers components with inline brand colors. */
 html.high-contrast {
   --primary: 0 0% 0%;

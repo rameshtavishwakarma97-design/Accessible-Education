@@ -6,6 +6,8 @@ import { DisabilityChips, FormatChips } from "@/components/disability-chips";
 import { useAuth } from "@/lib/auth-context";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { OfflinePacksBanner } from "@/components/offline-packs-banner";
+import { useOnlineStatus } from "@/lib/offline-store";
 import {
   BookOpen,
   Clock,
@@ -62,11 +64,13 @@ async function fetchStudentDashboard() {
 
 export default function StudentDashboard() {
   const { user, setShowProfileSetup } = useAuth();
+  const isOnline = useOnlineStatus();
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["student-dashboard"],
     queryFn: fetchStudentDashboard,
-    enabled: !!user,
+    enabled: !!user && isOnline,
+    retry: isOnline ? 1 : false,
   });
 
   const [showHint, setShowHint] = useState(() => {
@@ -95,7 +99,7 @@ export default function StudentDashboard() {
     ? Math.round(enrolled.reduce((acc: number, c: any) => acc + (c.progress ?? 0), 0) / enrolled.length)
     : 0;
 
-  if (isLoading) {
+  if (isLoading && isOnline) {
     return (
       <div className="flex flex-col h-full bg-background">
         <TopBar title="Dashboard" breadcrumb="Loading..." />
@@ -109,24 +113,33 @@ export default function StudentDashboard() {
     );
   }
 
-  if (error) {
+  if (error || !isOnline) {
     return (
       <div className="flex flex-col h-full bg-background">
-        <TopBar title="Dashboard" breadcrumb="" />
-        <main id="main-content" className="flex-1 flex items-center justify-center p-6">
-          <div className="max-w-sm rounded-2xl border border-border bg-card p-6 text-center space-y-4">
-            <div className="space-y-1.5">
-              <p className="font-serif text-lg text-foreground">Could not load dashboard data</p>
-              <p className="text-sm text-muted-foreground">{(error as Error).message}</p>
+        <TopBar title="Dashboard" breadcrumb={!isOnline ? "Offline Mode" : ""} />
+        <main id="main-content" className="flex-1 overflow-auto p-6">
+          <div className="mx-auto max-w-[960px] space-y-6">
+            <OfflinePacksBanner />
+            <div className="max-w-md rounded-2xl border border-border bg-card p-6 space-y-3">
+              <p className="font-serif text-lg text-foreground">
+                {!isOnline ? "Live course feed paused offline" : "Could not load dashboard data"}
+              </p>
+              <p className="text-sm text-muted-foreground">
+                {!isOnline
+                  ? "Open any saved chapter above to keep studying. Reconnect to sync new assignments and announcements."
+                  : (error as Error)?.message}
+              </p>
+              {isOnline && (
+                <Button
+                  type="button"
+                  onClick={() => refetch()}
+                  className="rounded-full bg-primary hover:bg-primary/90 text-primary-foreground px-5 min-h-11 text-xs font-medium"
+                  data-testid="button-retry-dashboard"
+                >
+                  Try Again
+                </Button>
+              )}
             </div>
-            <Button
-              type="button"
-              onClick={() => refetch()}
-              className="rounded-full bg-primary hover:bg-primary/90 text-primary-foreground px-5 min-h-11 text-xs font-medium"
-              data-testid="button-retry-dashboard"
-            >
-              Try Again
-            </Button>
           </div>
         </main>
       </div>

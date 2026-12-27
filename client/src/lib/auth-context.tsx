@@ -18,6 +18,7 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | null>(null);
 
 const TOKEN_KEY = "auth_token";
+const USER_CACHE_KEY = "accessed_cached_user";
 
 function getToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
@@ -31,8 +32,29 @@ function clearToken() {
   localStorage.removeItem(TOKEN_KEY);
 }
 
+function getCachedUser(): User | null {
+  try {
+    const raw = localStorage.getItem(USER_CACHE_KEY);
+    return raw ? (JSON.parse(raw) as User) : null;
+  } catch {
+    return null;
+  }
+}
+
+function setCachedUser(user: User) {
+  try {
+    localStorage.setItem(USER_CACHE_KEY, JSON.stringify(user));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function clearCachedUser() {
+  localStorage.removeItem(USER_CACHE_KEY);
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<User | null>(() => (getToken() ? getCachedUser() : null));
   const [isLoading, setIsLoading] = useState(true);
   const [isHydrated, setIsHydrated] = useState(false);
   const [showProfileSetup, setShowProfileSetup] = useState(false);
@@ -40,6 +62,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const refreshUser = useCallback(async (): Promise<User | null> => {
     const token = getToken();
     if (!token) {
+      clearCachedUser();
       setUser(null);
       return null;
     }
@@ -49,24 +72,49 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
       if (res.ok) {
         const userData = await res.json();
+        setCachedUser(userData);
         setUser(userData);
         return userData;
       }
-      clearToken();
-      setUser(null);
-      return null;
+      if (res.status === 401 || res.status === 403) {
+        clearToken();
+        clearCachedUser();
+        setUser(null);
+        return null;
+      }
+      return getCachedUser();
     } catch {
-      return null;
+      // Offline / network error: preserve cached session instead of logging the user out
+      const cached = getCachedUser();
+      if (cached) setUser(cached);
+      return cached;
     }
   }, []);
 
   const updateLocalUser = useCallback((patch: Partial<User>) => {
-    setUser((prev) => (prev ? { ...prev, ...patch } : prev));
+    setUser((prev) => {
+      if (!prev) return prev;
+      const next = { ...prev, ...patch };
+      setCachedUser(next);
+      return next;
+    });
   }, []);
 
   useEffect(() => {
     const token = getToken();
     if (!token) {
+      clearCachedUser();
+      setIsLoading(false);
+      setIsHydrated(true);
+      return;
+    }
+
+    const cached = getCachedUser();
+    if (cached) {
+      setUser(cached);
+    }
+
+    if (typeof navigator !== "undefined" && !navigator.onLine && cached) {
       setIsLoading(false);
       setIsHydrated(true);
       return;
@@ -78,15 +126,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .then(async (res) => {
         if (res.ok) {
           const userData = await res.json();
+          setCachedUser(userData);
           setUser(userData);
-        } else {
+        } else if (res.status === 401 || res.status === 403) {
           clearToken();
+          clearCachedUser();
           setUser(null);
         }
       })
       .catch(() => {
-        clearToken();
-        setUser(null);
+        // Offline or transient network failure: keep cached session active
+        if (!cached) {
+          setUser(null);
+        }
       })
       .finally(() => {
         setIsLoading(false);
@@ -108,6 +160,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     setToken(data.token);
+    setCachedUser(data.user);
     setUser(data.user);
   }, []);
 
@@ -122,6 +175,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Logout endpoint is best-effort
     }
     clearToken();
+    clearCachedUser();
     setUser(null);
   }, []);
 

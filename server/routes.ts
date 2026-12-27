@@ -241,7 +241,7 @@ export async function registerRoutes(
     }
   });
 
-  app.get("/api/users", requireAuth, async (req: Request, res: Response) => {
+  app.get("/api/users", requireAuth, requireRole("teacher", "admin"), async (req: Request, res: Response) => {
     try {
       const { role, search, status } = req.query;
       const userList = await storage.listUsers({
@@ -257,7 +257,11 @@ export async function registerRoutes(
 
   app.get("/api/users/:id", requireAuth, async (req: Request, res: Response) => {
     try {
-      const user = await storage.getUser(req.params.id as string);
+      const targetId = req.params.id as string;
+      if (req.user!.role === "student" && req.user!.userId !== targetId) {
+        return res.status(403).json({ message: "You can only view your own profile" });
+      }
+      const user = await storage.getUser(targetId);
       if (!user) return res.status(404).json({ message: "User not found" });
       res.json(sanitizeUser(user));
     } catch (error: any) {
@@ -945,12 +949,55 @@ export async function registerRoutes(
     }
   });
 
+  const ALLOWED_UPLOAD_EXTS = new Set([
+    ".pdf", ".docx", ".txt", ".md",
+    ".png", ".jpg", ".jpeg", ".webp",
+    ".mp3", ".wav", ".m4a", ".ogg", ".mp4", ".webm",
+  ]);
+
   app.post("/api/content", requireAuth, requireRole("teacher", "admin"), upload.single("file"), async (req: Request, res: Response) => {
     try {
       const { title, courseOfferingId, description, contentType, type, tags, sourceLanguage = "en" } = req.body;
 
       if (!courseOfferingId) {
+        if (req.file?.path && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
         return res.status(400).json({ message: "courseOfferingId is required to upload content" });
+      }
+
+      const resolvedTitle =
+        (typeof title === "string" && title.trim()) ||
+        req.file?.originalname ||
+        "";
+      if (!resolvedTitle) {
+        if (req.file?.path && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+        return res.status(400).json({ message: "A title or uploaded file is required" });
+      }
+
+      if (req.file) {
+        const ext = path.extname(req.file.originalname || "").toLowerCase();
+        if (ext && !ALLOWED_UPLOAD_EXTS.has(ext)) {
+          if (req.file.path && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+          return res.status(400).json({
+            message: `Unsupported file type (${ext}). Upload PDF, DOCX, TXT, image, or audio/video files.`,
+          });
+        }
+      }
+
+      let parsedTags: string[] = [];
+      if (Array.isArray(tags)) {
+        parsedTags = tags.map(String);
+      } else if (typeof tags === "string" && tags.trim()) {
+        try {
+          const decoded = JSON.parse(tags);
+          if (!Array.isArray(decoded)) {
+            if (req.file?.path && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+            return res.status(400).json({ message: "tags must be a JSON array of strings" });
+          }
+          parsedTags = decoded.map(String);
+        } catch {
+          if (req.file?.path && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+          return res.status(400).json({ message: "Invalid JSON in tags field" });
+        }
       }
 
       const safeSourceLang: SupportedLanguage =
@@ -959,12 +1006,12 @@ export async function registerRoutes(
           : "en";
 
       const contentItem = await storage.createContentItem({
-        title,
+        title: resolvedTitle,
         courseOfferingId,
         description,
         type: type || contentType || "document",
         sourceLanguage: safeSourceLang,
-        tags: tags ? JSON.parse(tags) : [],
+        tags: parsedTags,
         ownerTeacherId: req.user!.userId,
         uploadedBy: req.user!.userId,
         originalFilePath: req.file?.path,
@@ -989,7 +1036,7 @@ export async function registerRoutes(
         await enqueueContentIngestion({
           contentId: contentItem.id,
           courseOfferingId,
-          contentTitle: title || req.file.originalname,
+          contentTitle: resolvedTitle,
           courseName: course?.name || "Course",
           teacherName: uploader?.name || "Faculty",
           inputPath: req.file.path,
@@ -1008,9 +1055,11 @@ export async function registerRoutes(
   app.get("/api/content", requireAuth, async (req: Request, res: Response) => {
     try {
       const { courseOfferingId, publishStatus, uploadedBy } = req.query;
+      const effectivePublishStatus =
+        req.user!.role === "student" ? "published" : (publishStatus as string);
       const list = await storage.listContentItems({
         courseOfferingId: courseOfferingId as string,
-        publishStatus: publishStatus as string,
+        publishStatus: effectivePublishStatus,
         uploadedBy: uploadedBy as string,
       });
       const enriched = list.map((item) => {
@@ -1046,6 +1095,9 @@ export async function registerRoutes(
       const { id } = req.params as { id: string };
       const item = await storage.getContentItem(id);
       if (!item) return res.status(404).json({ message: "Content item not found" });
+      if (req.user!.role === "student" && item.publishStatus !== "published") {
+        return res.status(403).json({ message: "This lesson is awaiting faculty review and approval." });
+      }
       res.json(item);
     } catch (error: any) {
       res.status(500).json({ message: error.message });
@@ -1402,7 +1454,7 @@ export async function registerRoutes(
     }
   });
 
-  app.get("/api/content/trash", requireAuth, async (req: Request, res: Response) => {
+  app.get("/api/content/trash", requireAuth, requireRole("teacher", "admin"), async (req: Request, res: Response) => {
     try {
       const list = await storage.listContentItems({ publishStatus: "soft_deleted" });
       res.json(list);
@@ -1424,7 +1476,7 @@ export async function registerRoutes(
     }
   });
 
-  app.get("/api/conversion-jobs", requireAuth, async (req: Request, res: Response) => {
+  app.get("/api/conversion-jobs", requireAuth, requireRole("teacher", "admin"), async (req: Request, res: Response) => {
     try {
       const { contentId, courseOfferingId, status } = req.query;
       const list = await storage.listConversionJobs({
@@ -1438,7 +1490,7 @@ export async function registerRoutes(
     }
   });
 
-  app.get("/api/conversions/my-queue", requireAuth, async (_req: Request, res: Response) => {
+  app.get("/api/conversions/my-queue", requireAuth, requireRole("teacher", "admin"), async (_req: Request, res: Response) => {
     try {
       const allJobs = await storage.listConversionJobs();
       const activeStatuses = new Set(["pending", "in_progress", "ready_for_review", "failed"]);
@@ -1856,10 +1908,103 @@ export async function registerRoutes(
     }
   });
 
+  const isThreadParticipant = (thread: any, userId: string): boolean => {
+    if (!thread || !Array.isArray(thread.participants)) return false;
+    return thread.participants.some((p: any) => (typeof p === "string" ? p === userId : p?.id === userId));
+  };
+
+  app.get("/api/messages/contacts", requireAuth, async (req: Request, res: Response) => {
+    try {
+      const allUsers = await storage.listUsers({ status: "active" });
+      const role = req.user!.role;
+      const contacts = allUsers
+        .filter((u) => {
+          if (u.id === req.user!.userId) return false;
+          if (role === "student") return u.role === "teacher" || u.role === "admin";
+          return true;
+        })
+        .map((u) => ({
+          id: u.id,
+          name: u.name,
+          role: u.role,
+          email: u.email,
+        }));
+      res.json(contacts);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   app.post("/api/threads", requireAuth, async (req: Request, res: Response) => {
     try {
-      const thread = await storage.createThread(req.body);
-      res.status(201).json(thread);
+      const creator = await storage.getUser(req.user!.userId);
+      if (!creator) return res.status(401).json({ message: "User not found" });
+
+      const recipientIds: string[] = [];
+      if (typeof req.body?.recipientId === "string" && req.body.recipientId.trim()) {
+        recipientIds.push(req.body.recipientId.trim());
+      }
+      if (Array.isArray(req.body?.participantIds)) {
+        for (const id of req.body.participantIds) {
+          if (typeof id === "string" && id.trim()) recipientIds.push(id.trim());
+        }
+      }
+
+      const uniqueIds = Array.from(new Set(recipientIds.filter((id) => id !== creator.id)));
+      if (uniqueIds.length === 0) {
+        return res.status(400).json({ message: "At least one recipient is required" });
+      }
+
+      const resolvedRecipients = (
+        await Promise.all(uniqueIds.map((id) => storage.getUser(id)))
+      ).filter((u): u is NonNullable<typeof u> => Boolean(u));
+
+      if (resolvedRecipients.length === 0) {
+        return res.status(404).json({ message: "Recipient not found" });
+      }
+
+      const participants = [
+        { id: creator.id, name: creator.name, role: creator.role },
+        ...resolvedRecipients.map((u) => ({ id: u.id, name: u.name, role: u.role })),
+      ];
+
+      const initialMessage =
+        typeof req.body?.initialMessage === "string" ? req.body.initialMessage.trim() : "";
+      const subject =
+        typeof req.body?.courseName === "string" && req.body.courseName.trim()
+          ? req.body.courseName.trim().slice(0, 120)
+          : typeof req.body?.title === "string" && req.body.title.trim()
+            ? req.body.title.trim().slice(0, 120)
+            : `Direct: ${resolvedRecipients.map((r) => r.name).join(", ")}`;
+
+      const now = new Date();
+      const thread = await storage.createThread({
+        instituteId: creator.instituteId || undefined,
+        scope: req.body?.courseOfferingId ? "course" : "direct",
+        courseOfferingId:
+          typeof req.body?.courseOfferingId === "string" && req.body.courseOfferingId.trim()
+            ? req.body.courseOfferingId.trim()
+            : undefined,
+        courseName: subject,
+        participants,
+        lastMessage: initialMessage || "Conversation started",
+        lastMessageTime: now,
+        unreadCount: initialMessage ? 1 : 0,
+      });
+
+      if (initialMessage) {
+        await storage.createMessage({
+          threadId: thread.id,
+          senderId: creator.id,
+          senderName: creator.name,
+          senderRole: creator.role,
+          content: initialMessage.slice(0, 5000),
+          type: "text",
+          read: false,
+        });
+      }
+
+      res.status(201).json({ ...thread, unreadCount: 0 });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
@@ -1871,7 +2016,23 @@ export async function registerRoutes(
       const list = await storage.listThreads({
         courseOfferingId: courseOfferingId as string,
       });
-      res.json(list);
+      const userId = req.user!.userId;
+      const visible =
+        req.user!.role === "admin"
+          ? list
+          : list.filter((t) => isThreadParticipant(t, userId));
+
+      const unreadByThread = await storage.getUnreadCountsForUser(
+        visible.map((t) => t.id),
+        userId
+      );
+
+      res.json(
+        visible.map((t) => ({
+          ...t,
+          unreadCount: unreadByThread[t.id] ?? 0,
+        }))
+      );
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
@@ -1881,13 +2042,12 @@ export async function registerRoutes(
     try {
       const userId = req.user!.userId;
       const allThreads = await storage.listThreads({});
-      const unread = allThreads.filter(
-        (t: any) =>
-          Array.isArray(t.participants) &&
-          t.participants.some((p: any) => p.id === userId) &&
-          (t.unreadCount ?? 0) > 0
+      const myThreads = allThreads.filter((t) => isThreadParticipant(t, userId));
+      const unreadByThread = await storage.getUnreadCountsForUser(
+        myThreads.map((t) => t.id),
+        userId
       );
-      const count = unread.reduce((sum: number, t: any) => sum + (t.unreadCount ?? 0), 0);
+      const count = Object.values(unreadByThread).reduce((sum, n) => sum + n, 0);
       res.json({ count });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
@@ -1899,6 +2059,9 @@ export async function registerRoutes(
       const { id } = req.params as { id: string };
       const thread = await storage.getThread(id);
       if (!thread) return res.status(404).json({ message: "Thread not found" });
+      if (req.user!.role !== "admin" && !isThreadParticipant(thread, req.user!.userId)) {
+        return res.status(403).json({ message: "You do not have access to this conversation" });
+      }
       res.json(thread);
     } catch (error: any) {
       res.status(500).json({ message: error.message });
@@ -1908,6 +2071,11 @@ export async function registerRoutes(
   app.get("/api/threads/:id/messages", requireAuth, async (req: Request, res: Response) => {
     try {
       const { id } = req.params as { id: string };
+      const thread = await storage.getThread(id);
+      if (!thread) return res.status(404).json({ message: "Thread not found" });
+      if (req.user!.role !== "admin" && !isThreadParticipant(thread, req.user!.userId)) {
+        return res.status(403).json({ message: "You do not have access to this conversation" });
+      }
       const list = await storage.listMessages(id);
       res.json(list);
     } catch (error: any) {
@@ -1915,22 +2083,56 @@ export async function registerRoutes(
     }
   });
 
+  app.post("/api/threads/:id/read", requireAuth, async (req: Request, res: Response) => {
+    try {
+      const { id } = req.params as { id: string };
+      const thread = await storage.getThread(id);
+      if (!thread) return res.status(404).json({ message: "Thread not found" });
+      if (req.user!.role !== "admin" && !isThreadParticipant(thread, req.user!.userId)) {
+        return res.status(403).json({ message: "You do not have access to this conversation" });
+      }
+      const markedRead = await storage.markThreadMessagesRead(id, req.user!.userId);
+      if (markedRead > 0 || (thread.unreadCount ?? 0) > 0) {
+        await storage.updateThread(id, { unreadCount: 0 });
+      }
+      res.json({ markedRead });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   app.post("/api/threads/:id/messages", requireAuth, async (req: Request, res: Response) => {
     try {
+      const { id } = req.params as { id: string };
+      const thread = await storage.getThread(id);
+      if (!thread) return res.status(404).json({ message: "Thread not found" });
+      if (req.user!.role !== "admin" && !isThreadParticipant(thread, req.user!.userId)) {
+        return res.status(403).json({ message: "You do not have access to this conversation" });
+      }
+
+      const content = typeof req.body?.content === "string" ? req.body.content.trim() : "";
+      if (!content) {
+        return res.status(400).json({ message: "Message content is required" });
+      }
+      if (content.length > 5000) {
+        return res.status(400).json({ message: "Message exceeds maximum allowed length" });
+      }
+
       const user = await storage.getUser(req.user!.userId);
       const message = await storage.createMessage({
-        threadId: req.params.id as string,
+        threadId: id,
         senderId: req.user!.userId,
         senderName: user?.name || "Unknown",
         senderRole: req.user!.role,
-        content: req.body.content,
-        type: req.body.type || "text",
+        content,
+        type: req.body?.type || "text",
+        read: false,
       });
 
-      const { id } = req.params as { id: string };
       await storage.updateThread(id, {
-        lastMessage: req.body.content,
+        lastMessage: content,
         lastMessageTime: new Date(),
+        unreadCount: (thread.unreadCount ?? 0) + 1,
       });
 
       res.status(201).json(message);
@@ -1941,20 +2143,33 @@ export async function registerRoutes(
 
   app.post("/api/messages", requireAuth, async (req: Request, res: Response) => {
     try {
+      const threadId = typeof req.body?.threadId === "string" ? req.body.threadId.trim() : "";
+      const content = typeof req.body?.content === "string" ? req.body.content.trim() : "";
+      if (!threadId || !content) {
+        return res.status(400).json({ message: "threadId and content are required" });
+      }
+      const thread = await storage.getThread(threadId);
+      if (!thread) return res.status(404).json({ message: "Thread not found" });
+      if (req.user!.role !== "admin" && !isThreadParticipant(thread, req.user!.userId)) {
+        return res.status(403).json({ message: "You do not have access to this conversation" });
+      }
+
       const user = await storage.getUser(req.user!.userId);
       const message = await storage.createMessage({
-        ...req.body,
+        threadId,
         senderId: req.user!.userId,
         senderName: user?.name || "Unknown",
         senderRole: req.user!.role,
+        content: content.slice(0, 5000),
+        type: req.body?.type || "text",
+        read: false,
       });
 
-      if (req.body.threadId) {
-        await storage.updateThread(req.body.threadId, {
-          lastMessage: req.body.content,
-          lastMessageTime: new Date(),
-        });
-      }
+      await storage.updateThread(threadId, {
+        lastMessage: content,
+        lastMessageTime: new Date(),
+        unreadCount: (thread.unreadCount ?? 0) + 1,
+      });
 
       res.status(201).json(message);
     } catch (error: any) {
@@ -1964,13 +2179,46 @@ export async function registerRoutes(
 
   app.post("/api/announcements", requireAuth, requireRole("teacher", "admin"), async (req: Request, res: Response) => {
     try {
+      const title = typeof req.body?.title === "string" ? req.body.title.trim() : "";
+      const content = typeof req.body?.content === "string" ? req.body.content.trim() : "";
+      if (!title || !content) {
+        return res.status(400).json({ message: "Title and message content are required" });
+      }
+      if (title.length > 200 || content.length > 5000) {
+        return res.status(400).json({ message: "Announcement exceeds maximum allowed length" });
+      }
+
       const user = await storage.getUser(req.user!.userId);
+      const isUrgent = Boolean(req.body?.urgent || req.body?.isUrgent);
+      const courseOfferingId =
+        typeof req.body?.courseOfferingId === "string" && req.body.courseOfferingId.trim()
+          ? req.body.courseOfferingId.trim()
+          : undefined;
+      let courseName =
+        typeof req.body?.courseName === "string" && req.body.courseName.trim()
+          ? req.body.courseName.trim()
+          : undefined;
+
+      if (courseOfferingId && !courseName) {
+        const offering = await storage.getCourseOffering(courseOfferingId);
+        if (offering) {
+          const course = await storage.getCourse(offering.courseId);
+          courseName = course?.name;
+        }
+      }
+
       const announcement = await storage.createAnnouncement({
-        ...req.body,
+        title,
+        content,
+        courseOfferingId,
+        courseName,
+        targetScope: courseOfferingId ? "course" : "institute",
         authorId: req.user!.userId,
+        instituteId: user?.instituteId || undefined,
         senderName: user?.name || "Unknown",
         senderRole: req.user!.role,
-        urgent: req.body.urgent || req.body.isUrgent || false,
+        urgent: isUrgent,
+        isUrgent,
         publishedAt: new Date(),
       });
       res.status(201).json(announcement);
@@ -2004,8 +2252,31 @@ export async function registerRoutes(
 
   app.patch("/api/announcements/:id", requireAuth, requireRole("teacher", "admin"), async (req: Request, res: Response) => {
     try {
-      const announcement = await storage.updateAnnouncement(req.params.id as string, req.body);
-      if (!announcement) return res.status(404).json({ message: "Announcement not found" });
+      const id = req.params.id as string;
+      const existing = await storage.getAnnouncement(id);
+      if (!existing) return res.status(404).json({ message: "Announcement not found" });
+      if (req.user!.role !== "admin" && existing.authorId !== req.user!.userId) {
+        return res.status(403).json({ message: "You can only edit your own announcements" });
+      }
+
+      const patch: Record<string, any> = {};
+      if (typeof req.body?.title === "string") {
+        const title = req.body.title.trim();
+        if (!title) return res.status(400).json({ message: "Title cannot be empty" });
+        patch.title = title;
+      }
+      if (typeof req.body?.content === "string") {
+        const content = req.body.content.trim();
+        if (!content) return res.status(400).json({ message: "Message content cannot be empty" });
+        patch.content = content;
+      }
+      if (typeof req.body?.urgent === "boolean" || typeof req.body?.isUrgent === "boolean") {
+        const isUrgent = Boolean(req.body.urgent ?? req.body.isUrgent);
+        patch.urgent = isUrgent;
+        patch.isUrgent = isUrgent;
+      }
+
+      const announcement = await storage.updateAnnouncement(id, patch);
       res.json(announcement);
     } catch (error: any) {
       res.status(500).json({ message: error.message });
@@ -2014,7 +2285,13 @@ export async function registerRoutes(
 
   app.delete("/api/announcements/:id", requireAuth, requireRole("teacher", "admin"), async (req: Request, res: Response) => {
     try {
-      await storage.deleteAnnouncement(req.params.id as string);
+      const id = req.params.id as string;
+      const existing = await storage.getAnnouncement(id);
+      if (!existing) return res.status(404).json({ message: "Announcement not found" });
+      if (req.user!.role !== "admin" && existing.authorId !== req.user!.userId) {
+        return res.status(403).json({ message: "You can only delete your own announcements" });
+      }
+      await storage.deleteAnnouncement(id);
       res.json({ message: "Announcement deleted" });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
@@ -2408,6 +2685,9 @@ export async function registerRoutes(
       const { id } = req.params as { id: string };
       const item = await storage.getContentItem(id);
       if (!item) return res.status(404).json({ message: "Content item not found" });
+      if (req.user!.role === "student" && item.publishStatus !== "published") {
+        return res.status(403).json({ message: "This lesson is awaiting faculty review and approval." });
+      }
 
       const graph = await ensureCanonicalGraphForContent(item);
       const allAdaptations = (item.languageAdaptations as Record<string, LanguageAdaptation> | null) || {};
@@ -2668,15 +2948,24 @@ export async function registerRoutes(
 
         const updatedItem = await storage.updateContentItem(id, updatePayload);
 
-        // Sync matching conversionJob row
+        // Sync matching conversionJob row(s) — covers both initial ingest:<lang> and on-demand adaptation:<lang>
         const jobs = await storage.listConversionJobs({ contentId: id });
-        const matchingJob = jobs.find((j) => j.outputPath === `adaptation:${lang}`);
-        if (matchingJob && (action === "approve_all" || action === "reject_all")) {
-          await storage.updateConversionJob(matchingJob.id, {
-            status: action === "approve_all" ? "approved" : "rejected",
-            reviewedByTeacherId: req.user!.userId,
-            reviewedAt: new Date(),
-          });
+        const matchingJobs = jobs.filter(
+          (j) =>
+            j.outputPath === `adaptation:${lang}` ||
+            j.outputPath === `ingest:${lang}` ||
+            (action === "approve_all" && j.status === "ready_for_review")
+        );
+        if (matchingJobs.length > 0 && (action === "approve_all" || action === "reject_all")) {
+          await Promise.all(
+            matchingJobs.map((job) =>
+              storage.updateConversionJob(job.id, {
+                status: action === "approve_all" ? "approved" : "rejected",
+                reviewedByTeacherId: req.user!.userId,
+                reviewedAt: new Date(),
+              })
+            )
+          );
         }
 
         await storage.createAuditLog({
@@ -2711,6 +3000,9 @@ export async function registerRoutes(
       const adaptation = adaptations[lang] || Object.values(adaptations).find((a) => a?.status === "APPROVED");
 
       const isReviewer = req.user!.role === "teacher" || req.user!.role === "admin";
+      if (!isReviewer && item.publishStatus !== "published") {
+        return res.status(403).json({ message: "This lesson is awaiting faculty review and approval." });
+      }
       if (adaptation && !isReviewer && adaptation.status !== "APPROVED") {
         return res.status(403).json({ message: "Offline bundle is only available for professor-approved adaptations." });
       }
@@ -2773,6 +3065,9 @@ export async function registerRoutes(
       const lang = ((req.query.lang as SupportedLanguage) || "hi") as SupportedLanguage;
       const item = await storage.getContentItem(id);
       if (!item) return res.status(404).json({ message: "Content item not found" });
+      if (req.user!.role === "student" && item.publishStatus !== "published") {
+        return res.status(403).json({ message: "This lesson is awaiting faculty review and approval." });
+      }
 
       const graph = await ensureCanonicalGraphForContent(item);
       const questions = generateExamCoachQuestions(graph, lang);
@@ -2793,6 +3088,9 @@ export async function registerRoutes(
       const { questionId, studentLanguage, studentAnswer, inputMode, durationSec } = parsed.data;
       const item = await storage.getContentItem(id);
       if (!item) return res.status(404).json({ message: "Content item not found" });
+      if (req.user!.role === "student" && item.publishStatus !== "published") {
+        return res.status(403).json({ message: "This lesson is awaiting faculty review and approval." });
+      }
 
       const graph = await ensureCanonicalGraphForContent(item);
       const questions = generateExamCoachQuestions(graph, studentLanguage);

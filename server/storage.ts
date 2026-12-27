@@ -116,6 +116,8 @@ interface IStorage {
   getMessage(id: string): Promise<Message | undefined>;
   listMessages(threadId: string): Promise<Message[]>;
   updateMessage(id: string, data: Partial<Message>): Promise<Message | undefined>;
+  markThreadMessagesRead(threadId: string, readerId: string): Promise<number>;
+  getUnreadCountsForUser(threadIds: string[], userId: string): Promise<Record<string, number>>;
 
   createAnnouncement(data: Partial<Announcement>): Promise<Announcement>;
   getAnnouncement(id: string): Promise<Announcement | undefined>;
@@ -632,6 +634,40 @@ class DatabaseStorage implements IStorage {
     return m;
   }
 
+  async markThreadMessagesRead(threadId: string, readerId: string): Promise<number> {
+    const updated = await db
+      .update(messages)
+      .set({ read: true, readAt: new Date(), updatedAt: new Date() })
+      .where(
+        and(
+          eq(messages.threadId, threadId),
+          ne(messages.senderId, readerId),
+          eq(messages.read, false)
+        )
+      )
+      .returning({ id: messages.id });
+    return updated.length;
+  }
+
+  async getUnreadCountsForUser(threadIds: string[], userId: string): Promise<Record<string, number>> {
+    if (threadIds.length === 0) return {};
+    const unreadRows = await db
+      .select({ threadId: messages.threadId })
+      .from(messages)
+      .where(
+        and(
+          inArray(messages.threadId, threadIds),
+          ne(messages.senderId, userId),
+          eq(messages.read, false)
+        )
+      );
+    const counts: Record<string, number> = {};
+    for (const row of unreadRows) {
+      counts[row.threadId] = (counts[row.threadId] || 0) + 1;
+    }
+    return counts;
+  }
+
   async createAnnouncement(data: Partial<Announcement>): Promise<Announcement> {
     const [a] = await db.insert(announcements).values(data as any).returning();
     return a;
@@ -867,6 +903,14 @@ class DatabaseStorage implements IStorage {
     const contentTrend    = trend(allContent);
     const disabledTrend   = trend(studentsWithDisabilities);
 
+    const hasApprovedAdaptation = (c: any) => {
+      const adaptations = (c.languageAdaptations as Record<string, LanguageAdaptation> | null) || {};
+      return Object.values(adaptations).some((a) => a && a.status === "APPROVED");
+    };
+
+    const isFormatReady = (status?: string | null) =>
+      status === "COMPLETED" || status === "APPROVED";
+
     return {
       totalStudents: allStudents.length,
       studentsWithDisabilities: studentsWithDisabilities.length,
@@ -874,7 +918,15 @@ class DatabaseStorage implements IStorage {
       contentItems: allContent.length,
       accessibilityCoverage: publishedContent.length > 0 ? Math.round((publishedContent.filter(c => {
         const f = c.formats as string[] | null;
-        return f && f.length > 1;
+        return (
+          hasApprovedAdaptation(c) ||
+          isFormatReady(c.transcriptStatus) ||
+          isFormatReady(c.simplifiedStatus) ||
+          isFormatReady(c.audioStatus) ||
+          isFormatReady(c.highContrastStatus) ||
+          isFormatReady(c.brailleStatus) ||
+          (f && f.length > 1)
+        );
       }).length / publishedContent.length) * 100) : 0,
       conversionFailureRate: allJobs.length > 0 ? Math.round((failedJobs.length / allJobs.length) * 100 * 10) / 10 : 0,
       studentTrend,
@@ -888,40 +940,30 @@ class DatabaseStorage implements IStorage {
       })),
       formatUsage: [
         {
+          format: "Bilingual",
+          usage: allContent.filter((c: any) => hasApprovedAdaptation(c)).length,
+        },
+        {
           format: "Transcript",
-          usage: allContent.filter((c: any) =>
-            c.transcriptStatus === "COMPLETED" ||
-            c.transcriptStatus === "APPROVED"
-          ).length,
+          usage: allContent.filter((c: any) => isFormatReady(c.transcriptStatus)).length,
         },
         {
           format: "Simplified",
           usage: allContent.filter((c: any) =>
-            c.simplifiedStatus === "COMPLETED" ||
-            c.simplifiedStatus === "APPROVED" ||
-            c.simplifiedStatus === "READYFORREVIEW"
+            isFormatReady(c.simplifiedStatus) || hasApprovedAdaptation(c)
           ).length,
         },
         {
           format: "Audio",
-          usage: allContent.filter((c: any) =>
-            c.audioStatus === "COMPLETED" ||
-            c.audioStatus === "APPROVED"
-          ).length,
+          usage: allContent.filter((c: any) => isFormatReady(c.audioStatus)).length,
         },
         {
           format: "High Contrast",
-          usage: allContent.filter((c: any) =>
-            c.highContrastStatus === "COMPLETED" ||
-            c.highContrastStatus === "APPROVED"
-          ).length,
+          usage: allContent.filter((c: any) => isFormatReady(c.highContrastStatus)).length,
         },
         {
           format: "Braille",
-          usage: allContent.filter((c: any) =>
-            c.brailleStatus === "COMPLETED" ||
-            c.brailleStatus === "APPROVED"
-          ).length,
+          usage: allContent.filter((c: any) => isFormatReady(c.brailleStatus)).length,
         },
       ],
       monthlyConversions: (() => {

@@ -9,19 +9,23 @@ import { Progress } from "@/components/ui/progress";
 import { useAuth } from "@/lib/auth-context";
 import { useQuery } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
+import { OfflinePacksBanner } from "@/components/offline-packs-banner";
+import { useOnlineStatus } from "@/lib/offline-store";
 
 
 export default function StudentCourses() {
   const { user } = useAuth();
+  const isOnline = useOnlineStatus();
   const [filter, setFilter] = useState<"all" | "core" | "elective">("all");
 
-  const { data: myCourses, isLoading, error } = useQuery({
+  const { data: myCourses, isLoading } = useQuery({
     queryKey: ["student-courses"],
     queryFn: () => fetchWithAuth("/api/me/courses"),
-    enabled: !!user,
+    enabled: !!user && isOnline,
+    retry: isOnline ? 1 : false,
   });
 
-  if (isLoading) {
+  if (isLoading && isOnline) {
     return (
       <div className="flex flex-col h-full">
         <TopBar title="My Courses" breadcrumb="B.Tech CS > Year 3 > Spring 2026" />
@@ -42,6 +46,7 @@ export default function StudentCourses() {
       <TopBar title="My Courses" breadcrumb="B.Tech CS > Year 3 > Spring 2026" />
       <main id="main-content" className="flex-1 overflow-auto p-4 lg:p-6">
         <div className="mx-auto max-w-[1440px] space-y-4">
+          <OfflinePacksBanner />
           <div className="flex items-center gap-2">
             {(["all", "core", "elective"] as const).map((f) => (
               <Button key={f} variant={filter === f ? "default" : "secondary"} size="sm" onClick={() => setFilter(f)} data-testid={`button-filter-${f}`}>

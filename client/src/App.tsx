@@ -67,8 +67,18 @@ function RoleGuard({ allowedRoles, children }: { allowedRoles: string[]; childre
     return <PageFallback />;
   }
 
-  if (!user || !allowedRoles.includes(user.role)) {
+  if (!user) {
     return <Redirect to="/login" />;
+  }
+
+  if (!allowedRoles.includes(user.role)) {
+    const roleHome =
+      user.role === "admin"
+        ? "/admin/dashboard"
+        : user.role === "teacher"
+          ? "/teacher/dashboard"
+          : "/student/dashboard";
+    return <Redirect to={roleHome} />;
   }
 
   return <>{children}</>;

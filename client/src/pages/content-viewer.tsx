@@ -10,6 +10,8 @@ import { Slider } from "@/components/ui/slider";
 import { TTSAudioPlayer } from "@/components/content/TTSAudioPlayer";
 import { BilingualReader, type LessonGraphResponse } from "@/components/content/bilingual-reader";
 import { ExamCoachPanel } from "@/components/content/exam-coach-panel";
+import { loadOfflineBundle, useOnlineStatus } from "@/lib/offline-store";
+import type { OfflineStudyBundle } from "@shared/lessonContract";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useAuth } from "@/lib/auth-context";
@@ -71,13 +73,28 @@ export default function ContentViewer() {
   const [formatError, setFormatError] = useState<string | null>(null);
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
   const [audioScript, setAudioScript] = useState<string | null>(null);
+  const [offlinePack, setOfflinePack] = useState<{ bundle: OfflineStudyBundle; savedAt: string } | null>(null);
   const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
+  const isOnline = useOnlineStatus();
 
-  const { data: ci, isLoading, isError } = useQuery({
+  useEffect(() => {
+    if (!id) return;
+    let cancelled = false;
+    loadOfflineBundle(id).then((found) => {
+      if (!cancelled) setOfflinePack(found);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [id]);
+
+  const { data: ciData, isLoading, isError } = useQuery({
     queryKey: ["content-item", id],
     queryFn: () => fetchWithAuth(`/api/content/${id}`),
-    enabled: !!user && !!id,
+    enabled: !!user && !!id && isOnline,
+    retry: isOnline ? 1 : false,
     refetchInterval: (query) => {
+      if (!isOnline) return false;
       const item = query.state.data as any;
       if (!item) return false;
       const pendingKeys = [
@@ -94,6 +111,18 @@ export default function ContentViewer() {
     },
   });
 
+  const ci: any =
+    ciData ||
+    ((!isOnline || isError) && offlinePack
+      ? {
+          id,
+          title: offlinePack.bundle.title,
+          courseOfferingId: null,
+          availableFormats: {},
+          publishStatus: "published",
+        }
+      : null);
+
   const {
     data: lessonData,
     isLoading: lessonLoading,
@@ -102,8 +131,8 @@ export default function ContentViewer() {
   } = useQuery<LessonGraphResponse>({
     queryKey: ["lesson-graph", id],
     queryFn: () => fetchWithAuth(`/api/content/${id}/lesson-graph`),
-    enabled: !!user && !!id,
-    retry: 1,
+    enabled: !!user && !!id && isOnline,
+    retry: isOnline ? 1 : false,
   });
 
   const stopSpeech = useCallback(() => {
@@ -270,8 +299,9 @@ export default function ContentViewer() {
 
   // Periodic sync
   useEffect(() => {
-    if (!id) return;
+    if (!id || !isOnline) return;
     const interval = setInterval(() => {
+      if (!navigator.onLine) return;
       fetch(`/api/content/${id}/progress`, {
         method: "POST",
         headers: {
@@ -282,7 +312,7 @@ export default function ContentViewer() {
       }).catch(() => {});
     }, 30000);
     return () => clearInterval(interval);
-  }, [id, progress]);
+  }, [id, progress, isOnline]);
 
   // Fetch file bytes only for legacy converted formats
   useEffect(() => {
@@ -293,7 +323,29 @@ export default function ContentViewer() {
       setAudioScript(null);
       setBlobLoading(true);
 
+      const getCachedAudioScript = () => {
+        const fromGraph = lessonData?.canonicalGraph?.extractedPages
+          ?.map((p) => p.rawText)
+          .join("\n\n");
+        if (fromGraph) return fromGraph;
+        const fromOffline = offlinePack?.bundle?.sections
+          ?.map((s) => s.bilingualText || s.originalText)
+          .filter(Boolean)
+          .join("\n\n");
+        return fromOffline || null;
+      };
+
       if (format === "audio") {
+        if (!isOnline) {
+          const cachedScript = getCachedAudioScript();
+          if (cachedScript) {
+            setAudioScript(cachedScript);
+          } else {
+            setFormatError("Save this chapter offline first to listen without internet.");
+          }
+          setBlobLoading(false);
+          return;
+        }
         try {
           const token = localStorage.getItem("auth_token");
           const tRes = await fetch(`/api/content/${id}/format-url?format=transcript`, {
@@ -309,17 +361,20 @@ export default function ContentViewer() {
               return;
             }
           }
-          // Fall back to canonical graph plain text so audio works cleanly on every lesson
-          const fallbackScript = lessonData?.canonicalGraph?.extractedPages
-            ?.map((p) => p.rawText)
-            .join("\n\n");
+          // Fall back to canonical graph or cached offline pack so audio works cleanly on every lesson
+          const fallbackScript = getCachedAudioScript();
           if (fallbackScript) {
             setAudioScript(fallbackScript);
           } else {
             setFormatError("Transcript not available yet for audio playback.");
           }
         } catch {
-          setFormatError("Network error loading audio script. Try again.");
+          const fallbackScript = getCachedAudioScript();
+          if (fallbackScript) {
+            setAudioScript(fallbackScript);
+          } else {
+            setFormatError("Network error loading audio script. Try again.");
+          }
         } finally {
           setBlobLoading(false);
         }
@@ -392,9 +447,9 @@ export default function ContentViewer() {
     }
 
     loadFormatContent(selectedFormat);
-  }, [ci, selectedFormat, id, lessonData?.canonicalGraph]);
+  }, [ci, selectedFormat, id, lessonData?.canonicalGraph, offlinePack, isOnline]);
 
-  if (isLoading) {
+  if (isLoading && isOnline && !offlinePack) {
     return (
       <div className="flex flex-col h-full">
         <div className="flex items-center gap-2 border-b bg-card px-4 py-3">
@@ -405,21 +460,30 @@ export default function ContentViewer() {
     );
   }
 
-  if (isError) {
+  if ((isError || !isOnline) && !ci) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[400px] gap-3 p-8 text-center">
         <h2 className="font-serif text-xl font-normal text-foreground">
-          Could not load this content
+          {!isOnline ? "This chapter is not saved offline" : "Could not load this content"}
         </h2>
         <p className="text-sm text-muted-foreground max-w-sm">
-          There was a problem fetching this document. Check your connection and try again.
+          {!isOnline
+            ? "Return to My Courses to open a chapter you previously saved for offline study, or reconnect to load this lesson."
+            : "There was a problem fetching this document. Check your connection and try again."}
         </p>
-        <Button
-          onClick={() => window.location.reload()}
-          className="rounded-full bg-primary text-primary-foreground"
-        >
-          Try Again
-        </Button>
+        <div className="flex items-center gap-2">
+          <Link href="/student/courses">
+            <Button variant="outline" className="rounded-full">
+              Back to Courses
+            </Button>
+          </Link>
+          <Button
+            onClick={() => window.location.reload()}
+            className="rounded-full bg-primary text-primary-foreground"
+          >
+            Try Again
+          </Button>
+        </div>
       </div>
     );
   }

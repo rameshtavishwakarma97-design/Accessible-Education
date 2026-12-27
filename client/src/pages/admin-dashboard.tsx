@@ -484,66 +484,80 @@ export default function AdminDashboard() {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pb-6 border-b border-border/60">
                 <div>
                   <p className="font-mono text-xs text-muted-foreground mb-3">Disability Distribution</p>
-                  <ResponsiveContainer width="100%" height={210}>
-                    <PieChart margin={{ top: 12, right: 16, bottom: 12, left: 16 }}>
-                      <Pie
-                        data={disabilityBreakdown}
-                        dataKey="count"
-                        nameKey="name"
-                        cx="50%"
-                        cy="50%"
-                        outerRadius={54}
-                        innerRadius={26}
-                        paddingAngle={2}
-                        isAnimationActive={false}
-                        label={({ percentage }: any) => `${percentage}%`}
-                        labelLine={false}
-                      >
-                        {disabilityBreakdown.map((_: any, i: number) => (
-                          <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />
+                  {disabilityBreakdown.length > 0 ? (
+                    <>
+                      <ResponsiveContainer width="100%" height={210}>
+                        <PieChart margin={{ top: 12, right: 16, bottom: 12, left: 16 }}>
+                          <Pie
+                            data={disabilityBreakdown}
+                            dataKey="count"
+                            nameKey="name"
+                            cx="50%"
+                            cy="50%"
+                            outerRadius={54}
+                            innerRadius={26}
+                            paddingAngle={2}
+                            isAnimationActive={false}
+                            label={({ percentage }: any) => `${percentage}%`}
+                            labelLine={false}
+                          >
+                            {disabilityBreakdown.map((_: any, i: number) => (
+                              <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />
+                            ))}
+                          </Pie>
+                          <Tooltip contentStyle={TOOLTIP_STYLE} />
+                        </PieChart>
+                      </ResponsiveContainer>
+                      <div className="flex flex-wrap gap-x-3 gap-y-1.5 mt-3">
+                        {disabilityBreakdown.map((d: any, i: number) => (
+                          <div key={d.name} className="flex items-center gap-1.5 text-xs text-foreground">
+                            <span
+                              className="h-2 w-2 rounded-full shrink-0"
+                              style={{ backgroundColor: CHART_COLORS[i % CHART_COLORS.length] }}
+                              aria-hidden="true"
+                            />
+                            <span>{String(d.name).replace(/_/g, " ")}</span>
+                          </div>
                         ))}
-                      </Pie>
-                      <Tooltip contentStyle={TOOLTIP_STYLE} />
-                    </PieChart>
-                  </ResponsiveContainer>
-                  <div className="flex flex-wrap gap-x-3 gap-y-1.5 mt-3">
-                    {disabilityBreakdown.map((d: any, i: number) => (
-                      <div key={d.name} className="flex items-center gap-1.5 text-xs text-foreground">
-                        <span
-                          className="h-2 w-2 rounded-full shrink-0"
-                          style={{ backgroundColor: CHART_COLORS[i % CHART_COLORS.length] }}
-                          aria-hidden="true"
-                        />
-                        <span>{String(d.name).replace(/_/g, " ")}</span>
                       </div>
-                    ))}
-                  </div>
+                    </>
+                  ) : (
+                    <div className="h-[210px] flex items-center justify-center rounded-xl bg-secondary/40 text-xs text-muted-foreground text-center px-4">
+                      No self-reported accommodation profiles recorded yet.
+                    </div>
+                  )}
                 </div>
 
                 <div>
                   <p className="font-mono text-xs text-muted-foreground mb-3">Format Output (Items)</p>
-                  <ResponsiveContainer width="100%" height={210}>
-                    <BarChart data={formatUsage} layout="vertical" margin={{ left: 0, right: 16 }}>
-                      <CartesianGrid stroke="#ecf0f2" strokeDasharray="3 3" horizontal={false} />
-                      <XAxis
-                        type="number"
-                        allowDecimals={false}
-                        tick={{ fontSize: 12, fill: "#48565d" }}
-                        axisLine={{ stroke: "#d7dfe3" }}
-                        tickLine={false}
-                      />
-                      <YAxis
-                        type="category"
-                        dataKey="format"
-                        tick={{ fontSize: 12, fill: "#48565d" }}
-                        width={82}
-                        axisLine={{ stroke: "#d7dfe3" }}
-                        tickLine={false}
-                      />
-                      <Tooltip contentStyle={TOOLTIP_STYLE} />
-                      <Bar dataKey="usage" fill="#0d7480" radius={[0, 6, 6, 0]} isAnimationActive={false} />
-                    </BarChart>
-                  </ResponsiveContainer>
+                  {formatUsage.some((f: any) => (f.usage ?? 0) > 0) ? (
+                    <ResponsiveContainer width="100%" height={210}>
+                      <BarChart data={formatUsage} layout="vertical" margin={{ left: 0, right: 16 }}>
+                        <CartesianGrid stroke="#ecf0f2" strokeDasharray="3 3" horizontal={false} />
+                        <XAxis
+                          type="number"
+                          allowDecimals={false}
+                          tick={{ fontSize: 12, fill: "#48565d" }}
+                          axisLine={{ stroke: "#d7dfe3" }}
+                          tickLine={false}
+                        />
+                        <YAxis
+                          type="category"
+                          dataKey="format"
+                          tick={{ fontSize: 12, fill: "#48565d" }}
+                          width={82}
+                          axisLine={{ stroke: "#d7dfe3" }}
+                          tickLine={false}
+                        />
+                        <Tooltip contentStyle={TOOLTIP_STYLE} />
+                        <Bar dataKey="usage" fill="#0d7480" radius={[0, 6, 6, 0]} isAnimationActive={false} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  ) : (
+                    <div className="h-[210px] flex items-center justify-center rounded-xl bg-secondary/40 text-xs text-muted-foreground text-center px-4">
+                      No converted formats ready yet. Upload and approve a lesson to populate metrics.
+                    </div>
+                  )}
                 </div>
               </div>
 

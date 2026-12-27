@@ -1,0 +1,25 @@
+{
+  "name": "AccessEd — Modular Accessible Learning",
+  "short_name": "AccessEd",
+  "description": "Bilingual and accessible college learning workspace with Braille export, regional audio, and offline study packs.",
+  "start_url": "/student/courses",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f7f9fa",
+  "theme_color": "#0d7480",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/favicon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
