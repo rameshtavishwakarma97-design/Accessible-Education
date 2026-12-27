@@ -6,7 +6,11 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth-context";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Users, Plus, UserPlus, UserMinus, X, Loader2 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 
@@ -17,6 +21,77 @@ export default function AdminCourses() {
   const { toast } = useToast();
   const [selectedOffering, setSelectedOffering] = useState<any>(null);
   const [teacherSearch, setTeacherSearch] = useState("");
+  const [addCourseOpen, setAddCourseOpen] = useState(false);
+  const [courseCode, setCourseCode] = useState("");
+  const [courseName, setCourseName] = useState("");
+  const [courseDesc, setCourseDesc] = useState("");
+  const [courseDivisions, setCourseDivisions] = useState("A, B");
+  const [courseCapacity, setCourseCapacity] = useState("80");
+  const [courseEnrollmentType, setCourseEnrollmentType] = useState<"admin_assigned" | "student_selected">("admin_assigned");
+
+  const createCourseMutation = useMutation({
+    mutationFn: async () => {
+      const token = localStorage.getItem("auth_token");
+      const headers = {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      };
+      const courseRes = await fetch("/api/courses", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          code: courseCode.trim().toUpperCase(),
+          name: courseName.trim(),
+          description: courseDesc.trim() || `${courseName.trim()} coursework and accessible learning materials.`,
+          instituteId: user?.instituteId || "inst1",
+          departmentId: "dept1",
+          prerequisites: [],
+        }),
+      });
+      if (!courseRes.ok) {
+        const d = await courseRes.json().catch(() => ({}));
+        throw new Error(d.message || "Failed to create course");
+      }
+      const createdCourse = await courseRes.json();
+      const divisions = courseDivisions
+        .split(",")
+        .map((s) => s.trim().toUpperCase())
+        .filter(Boolean);
+      const offeringRes = await fetch("/api/course-offerings", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          courseId: createdCourse.id,
+          term: "Spring",
+          year: 2026,
+          divisions: divisions.length > 0 ? divisions : ["A"],
+          instituteId: user?.instituteId || "inst1",
+          termId: "term1",
+          teachers: [],
+          studentCount: 0,
+          capacity: Math.max(10, parseInt(courseCapacity, 10) || 80),
+          enrollmentType: courseEnrollmentType,
+        }),
+      });
+      if (!offeringRes.ok) {
+        const d = await offeringRes.json().catch(() => ({}));
+        throw new Error(d.message || "Course created, but failed to create term offering");
+      }
+      return offeringRes.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["admin-course-offerings"] });
+      toast({ title: "Course added", description: `${courseCode.trim().toUpperCase()} ${courseName.trim()} is now live.` });
+      setAddCourseOpen(false);
+      setCourseCode("");
+      setCourseName("");
+      setCourseDesc("");
+      setCourseDivisions("A, B");
+      setCourseCapacity("80");
+      setCourseEnrollmentType("admin_assigned");
+    },
+    onError: (e: Error) => toast({ title: "Failed to create course", description: e.message, variant: "destructive" }),
+  });
 
   const { data: offeringsData, isLoading } = useQuery({
     queryKey: ["admin-course-offerings"],
@@ -130,7 +205,7 @@ export default function AdminCourses() {
         <div className="mx-auto max-w-[1440px] space-y-4">
           <div className="flex items-center justify-between gap-3">
             <p className="text-sm text-muted-foreground">{courseOfferings.length} course offerings this term</p>
-            <Button size="sm" className="gap-1" data-testid="button-add-course"><Plus className="h-3.5 w-3.5" /> Add Course</Button>
+            <Button size="sm" className="gap-1" onClick={() => setAddCourseOpen(true)} data-testid="button-add-course"><Plus className="h-3.5 w-3.5" /> Add Course</Button>
           </div>
           <div className="rounded-md border">
             <table className="w-full" aria-label="Course offerings">
@@ -326,6 +401,62 @@ export default function AdminCourses() {
             </div>
 
           </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Add Course Modal ─────────────────────────── */}
+      <Dialog open={addCourseOpen} onOpenChange={setAddCourseOpen}>
+        <DialogContent className="sm:max-w-[500px]">
+          <DialogHeader>
+            <DialogTitle className="font-serif">Add Course &amp; Term Offering</DialogTitle>
+            <DialogDescription>Creates a new course and registers it for Spring 2026.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-2">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="new-course-code">Course Code *</Label>
+                <Input id="new-course-code" value={courseCode} onChange={(e) => setCourseCode(e.target.value)} placeholder="CS401" data-testid="input-course-code" />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="new-course-type">Enrollment Type</Label>
+                <Select value={courseEnrollmentType} onValueChange={(v) => setCourseEnrollmentType(v as "admin_assigned" | "student_selected")}>
+                  <SelectTrigger id="new-course-type"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="admin_assigned">Core (Admin Assigned)</SelectItem>
+                    <SelectItem value="student_selected">Elective (Student Selected)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="new-course-name">Course Name *</Label>
+              <Input id="new-course-name" value={courseName} onChange={(e) => setCourseName(e.target.value)} placeholder="Distributed Systems" data-testid="input-course-name" />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="new-course-divisions">Divisions (comma-separated)</Label>
+                <Input id="new-course-divisions" value={courseDivisions} onChange={(e) => setCourseDivisions(e.target.value)} placeholder="A, B" />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="new-course-capacity">Capacity</Label>
+                <Input id="new-course-capacity" type="number" min={10} value={courseCapacity} onChange={(e) => setCourseCapacity(e.target.value)} />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="new-course-desc">Description</Label>
+              <Textarea id="new-course-desc" rows={3} value={courseDesc} onChange={(e) => setCourseDesc(e.target.value)} placeholder="Brief syllabus overview..." />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setAddCourseOpen(false)}>Cancel</Button>
+            <Button
+              disabled={!courseCode.trim() || !courseName.trim() || createCourseMutation.isPending}
+              onClick={() => createCourseMutation.mutate()}
+              data-testid="button-submit-add-course"
+            >
+              {createCourseMutation.isPending ? <><Loader2 className="h-4 w-4 animate-spin mr-1.5" /> Creating...</> : "Create Course"}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

@@ -128,7 +128,6 @@ function AddUserModal({ open, onOpenChange }: { open: boolean; onOpenChange: (op
                 <SelectContent>
                   <SelectItem value="student">Student</SelectItem>
                   <SelectItem value="teacher">Teacher</SelectItem>
-                  <SelectItem value="ta">Teaching Assistant</SelectItem>
                   <SelectItem value="admin">Admin</SelectItem>
                 </SelectContent>
               </Select>
@@ -199,15 +198,111 @@ function AddUserModal({ open, onOpenChange }: { open: boolean; onOpenChange: (op
 
 export default function AdminUsers() {
   const { user } = useAuth();
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
   const [roleFilter, setRoleFilter] = useState<"all" | UserRole>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [editingUser, setEditingUser] = useState<any>(null);
+  const [editName, setEditName] = useState("");
+  const [editRole, setEditRole] = useState<UserRole>("student");
+  const [editProgram, setEditProgram] = useState("");
+  const [editYear, setEditYear] = useState("");
+  const [editDivision, setEditDivision] = useState("");
 
   const { data: usersData, isLoading } = useQuery({
     queryKey: ["admin-users"],
     queryFn: () => fetchWithAuth("/api/admin/users"),
     enabled: !!user,
   });
+
+  const openEditUser = (u: any) => {
+    setEditingUser(u);
+    setEditName(u.name || "");
+    setEditRole((u.role === "teacher" || u.role === "admin" ? u.role : "student") as UserRole);
+    setEditProgram(u.program || "");
+    setEditYear(u.year ? String(u.year) : "");
+    setEditDivision(u.division || "");
+  };
+
+  const updateUserMutation = useMutation({
+    mutationFn: async () => {
+      if (!editingUser) return;
+      const token = localStorage.getItem("auth_token");
+      const payload: Record<string, any> = {
+        name: editName.trim(),
+        role: editRole,
+        program: editRole === "student" ? editProgram || null : null,
+        year: editRole === "student" && editYear ? parseInt(editYear, 10) : null,
+        division: editRole === "student" ? editDivision || null : null,
+      };
+      const res = await fetch(`/api/users/${editingUser.id}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        throw new Error(d.message || "Failed to update user");
+      }
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["admin-users"] });
+      toast({ title: "User updated", description: "Changes saved successfully." });
+      setEditingUser(null);
+    },
+    onError: (err: Error) => toast({ title: "Update failed", description: err.message, variant: "destructive" }),
+  });
+
+  const statusMutation = useMutation({
+    mutationFn: async ({ id, action }: { id: string; action: "activate" | "deactivate" | "reset-password" }) => {
+      const token = localStorage.getItem("auth_token");
+      const res = await fetch(`/api/admin/users/${id}/${action}`, {
+        method: "POST",
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        throw new Error(d.message || "Action failed");
+      }
+      return res.json();
+    },
+    onSuccess: (_data, vars) => {
+      queryClient.invalidateQueries({ queryKey: ["admin-users"] });
+      if (vars.action === "reset-password") {
+        toast({ title: "Password reset", description: "Temporary password has been set for this account." });
+      } else {
+        setEditingUser((prev: any) =>
+          prev && prev.id === vars.id ? { ...prev, status: vars.action === "activate" ? "active" : "inactive" } : prev
+        );
+        toast({ title: vars.action === "activate" ? "Account activated" : "Account deactivated" });
+      }
+    },
+    onError: (err: Error) => toast({ title: "Action failed", description: err.message, variant: "destructive" }),
+  });
+
+  const handleExportCsv = (rows: any[]) => {
+    const header = ["Name", "Email", "Role", "Status", "Program", "Year", "Division"];
+    const escape = (v: any) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const csv = [
+      header.join(","),
+      ...rows.map((u) => [u.name, u.email, u.role, u.status, u.program, u.year, u.division].map(escape).join(",")),
+    ].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `accessed-users-${roleFilter}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    toast({ title: "Exported CSV", description: `${rows.length} user record${rows.length === 1 ? "" : "s"} downloaded.` });
+  };
 
   if (isLoading) {
     return (
@@ -249,7 +344,7 @@ export default function AdminUsers() {
                 <Badge variant="outline" className="no-default-active-elevate text-[9px] ml-1">v2.1</Badge>
               </Button>
               <Button size="sm" className="gap-1" onClick={() => setAddModalOpen(true)} data-testid="button-add-user"><Plus className="h-3.5 w-3.5" /> Add User</Button>
-              <Button variant="ghost" size="sm" className="gap-1" data-testid="button-export"><Download className="h-3.5 w-3.5" /> Export</Button>
+              <Button variant="ghost" size="sm" className="gap-1" onClick={() => handleExportCsv(filtered)} data-testid="button-export"><Download className="h-3.5 w-3.5" /> Export</Button>
             </div>
           </div>
 
@@ -296,7 +391,7 @@ export default function AdminUsers() {
                       )}
                     </td>
                     <td className="p-3 text-right">
-                      <Button variant="ghost" size="sm" className="text-xs" data-testid={`button-edit-user-${u.id}`}>Edit</Button>
+                      <Button variant="ghost" size="sm" className="text-xs" onClick={() => openEditUser(u)} data-testid={`button-edit-user-${u.id}`}>Edit</Button>
                     </td>
                   </tr>
                 ))}
@@ -310,6 +405,106 @@ export default function AdminUsers() {
       </main>
 
       <AddUserModal open={addModalOpen} onOpenChange={setAddModalOpen} />
+
+      <Dialog open={!!editingUser} onOpenChange={(open) => { if (!open) setEditingUser(null); }}>
+        <DialogContent className="sm:max-w-[480px]">
+          <DialogHeader>
+            <DialogTitle className="font-serif text-lg">Edit User</DialogTitle>
+          </DialogHeader>
+          {editingUser && (
+            <div className="space-y-4 py-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-user-name">Full Name</Label>
+                <Input id="edit-user-name" value={editName} onChange={(e) => setEditName(e.target.value)} />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="edit-user-email">Email</Label>
+                  <Input id="edit-user-email" value={editingUser.email} readOnly disabled className="bg-muted" />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="edit-user-role">Role</Label>
+                  <Select value={editRole} onValueChange={(v) => setEditRole(v as UserRole)}>
+                    <SelectTrigger id="edit-user-role"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="student">Student</SelectItem>
+                      <SelectItem value="teacher">Teacher</SelectItem>
+                      <SelectItem value="admin">Admin</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+              {editRole === "student" && (
+                <div className="grid grid-cols-3 gap-3">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="edit-user-program">Program</Label>
+                    <Select value={editProgram} onValueChange={setEditProgram}>
+                      <SelectTrigger id="edit-user-program"><SelectValue placeholder="Select..." /></SelectTrigger>
+                      <SelectContent>
+                        {PROGRAMS.map((p) => <SelectItem key={p} value={p}>{p}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="edit-user-year">Year</Label>
+                    <Select value={editYear} onValueChange={setEditYear}>
+                      <SelectTrigger id="edit-user-year"><SelectValue placeholder="Year" /></SelectTrigger>
+                      <SelectContent>
+                        {YEARS.map((y) => <SelectItem key={y} value={String(y)}>Year {y}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="edit-user-div">Division</Label>
+                    <Select value={editDivision} onValueChange={setEditDivision}>
+                      <SelectTrigger id="edit-user-div"><SelectValue placeholder="Div" /></SelectTrigger>
+                      <SelectContent>
+                        {DIVISIONS.map((d) => <SelectItem key={d} value={d}>Div {d}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+              )}
+              <div className="flex flex-wrap items-center gap-2 pt-2 border-t">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={statusMutation.isPending}
+                  onClick={() =>
+                    statusMutation.mutate({
+                      id: editingUser.id,
+                      action: editingUser.status === "active" ? "deactivate" : "activate",
+                    })
+                  }
+                >
+                  {editingUser.status === "active" ? "Deactivate Account" : "Activate Account"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={statusMutation.isPending}
+                  onClick={() => statusMutation.mutate({ id: editingUser.id, action: "reset-password" })}
+                >
+                  Reset Password
+                </Button>
+              </div>
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="secondary" onClick={() => setEditingUser(null)}>Cancel</Button>
+            <Button
+              disabled={!editName.trim() || updateUserMutation.isPending}
+              onClick={() => updateUserMutation.mutate()}
+              data-testid="button-save-edit-user"
+            >
+              {updateUserMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-1.5" /> : null}
+              Save Changes
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

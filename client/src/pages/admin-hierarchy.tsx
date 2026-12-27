@@ -78,9 +78,10 @@ export default function AdminHierarchy() {
     enabled: !!user?.instituteId,
   });
 
-  /** Re-fetch the hierarchy tree and clear selection */
+  /** Re-fetch the hierarchy tree (including dashboard cache) and clear selection */
   function refetchHierarchy() {
     queryClient.invalidateQueries({ queryKey: ["hierarchy", user?.instituteId] });
+    queryClient.invalidateQueries({ queryKey: ["admin-hierarchy", user?.instituteId] });
     setSelected(null);
   }
 
@@ -125,8 +126,8 @@ export default function AdminHierarchy() {
                       className="gap-1" 
                       data-testid="button-add-node"
                       onClick={() => { setAddingNode(true); setNewNodeName(""); }}
-                      disabled={!selected}
-                      title={!selected ? "Select a node first" : `Add child under ${selected?.name}`}
+                      disabled={!childConfig}
+                      title={!selected ? "Select a node first" : !childConfig ? "Cannot add children under a leaf division" : `Add ${childConfig.childType} under ${selected.name}`}
                     >
                       <Plus className="h-3.5 w-3.5" /> Add Node
                     </Button>
@@ -147,7 +148,7 @@ export default function AdminHierarchy() {
                   <CardContent className="p-4 space-y-4">
                     <h3 className="font-serif text-sm font-semibold">Node Details</h3>
                     <div className="space-y-3">
-                      <div className="space-y-1"><label className="text-xs text-muted-foreground">Name</label><Input defaultValue={selected.name} readOnly /></div>
+                      <div className="space-y-1"><label className="text-xs text-muted-foreground">Name</label><Input value={selected.name} readOnly /></div>
                       <div className="space-y-1"><label className="text-xs text-muted-foreground">Type</label><Badge variant="outline" className="no-default-active-elevate capitalize">{selected.type}</Badge></div>
                       <div className="space-y-1"><label className="text-xs text-muted-foreground">Students</label><p className="text-sm font-medium">{selected.studentCount}</p></div>
                       <div className="space-y-1"><label className="text-xs text-muted-foreground">Children</label><p className="text-sm font-medium">{selected.children?.length || 0} nodes</p></div>

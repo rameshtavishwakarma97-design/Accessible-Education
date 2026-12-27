@@ -1,4 +1,7 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { fetchWithAuth } from "@/lib/queryClient";
+import { useAuth } from "@/lib/auth-context";
 import { TopBar } from "@/components/top-bar";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -29,9 +32,106 @@ const costChart = [
 ];
 
 export default function AdminSettings() {
+  const { user } = useAuth();
   const { toast } = useToast();
+  const queryClient = useQueryClient();
   const [tab, setTab] = useState("institution");
   const [showApiKey, setShowApiKey] = useState(false);
+
+  // Persisted settings state hydrated from GET /api/admin/settings
+  const [instName, setInstName] = useState("National Institute of Technology");
+  const [instDomain, setInstDomain] = useState("nit.edu");
+  const [instLang, setInstLang] = useState("en");
+  const [yearStart, setYearStart] = useState("july");
+  const [brandColor, setBrandColor] = useState("#355872");
+  const [selfEnroll, setSelfEnroll] = useState(true);
+  const [electiveDeadline, setElectiveDeadline] = useState("2026-03-15");
+  const [smtpHost, setSmtpHost] = useState("smtp.university.edu");
+  const [smtpPort, setSmtpPort] = useState("587");
+  const [sessionTimeout, setSessionTimeout] = useState("30");
+  const [minPassword, setMinPassword] = useState("12");
+  const [auditRetention, setAuditRetention] = useState("365");
+  const [requireStrongPw, setRequireStrongPw] = useState(true);
+  const [twoFactor, setTwoFactor] = useState(false);
+
+  const { data: savedSettings } = useQuery({
+    queryKey: ["admin-settings"],
+    queryFn: () => fetchWithAuth("/api/admin/settings"),
+    enabled: !!user,
+  });
+
+  useEffect(() => {
+    if (!savedSettings) return;
+    const inst = (savedSettings as any).institution;
+    if (inst) {
+      if (inst.name) setInstName(inst.name);
+      if (inst.domain) setInstDomain(inst.domain);
+      if (inst.defaultLanguage) setInstLang(inst.defaultLanguage);
+      if (inst.academicYearStart) setYearStart(inst.academicYearStart);
+      if (inst.brandColor) setBrandColor(inst.brandColor);
+    }
+    const acad = (savedSettings as any).academicStructure;
+    if (acad) {
+      if (typeof acad.selfEnroll === "boolean") setSelfEnroll(acad.selfEnroll);
+      if (acad.electiveDeadline) setElectiveDeadline(acad.electiveDeadline);
+    }
+    const notif = (savedSettings as any).notifications;
+    if (notif) {
+      if (notif.smtpHost) setSmtpHost(notif.smtpHost);
+      if (notif.smtpPort) setSmtpPort(String(notif.smtpPort));
+    }
+    const sec = (savedSettings as any).security;
+    if (sec) {
+      if (sec.sessionTimeout) setSessionTimeout(String(sec.sessionTimeout));
+      if (sec.minPassword) setMinPassword(String(sec.minPassword));
+      if (sec.auditRetention) setAuditRetention(String(sec.auditRetention));
+      if (typeof sec.requireStrongPw === "boolean") setRequireStrongPw(sec.requireStrongPw);
+      if (typeof sec.twoFactor === "boolean") setTwoFactor(sec.twoFactor);
+    }
+  }, [savedSettings]);
+
+  const saveSectionMutation = useMutation({
+    mutationFn: async ({ section, payload }: { section: string; payload: Record<string, any> }) => {
+      const token = localStorage.getItem("auth_token");
+      const res = await fetch(`/api/admin/settings/${section}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        throw new Error(d.message || "Failed to save settings");
+      }
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["admin-settings"] });
+      toast({ title: "Settings saved", description: "Persisted to institute configuration." });
+    },
+    onError: (err: Error) => {
+      toast({ title: "Save failed", description: err.message, variant: "destructive" });
+    },
+  });
+
+  const handleExportCosts = () => {
+    const csv = [
+      "Program,TTS Characters,Video Minutes,Braille Pages,Est. Cost",
+      ...costData.map((d) => `"${d.program}",${d.ttsChars},${d.videoMin},${d.braillePages},"${d.cost}"`),
+    ].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "accessed-api-cost-breakdown.csv";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    toast({ title: "Cost report exported" });
+  };
 
   return (
     <div className="flex flex-col h-full">
@@ -55,26 +155,28 @@ export default function AdminSettings() {
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div className="space-y-2">
                       <Label htmlFor="inst-name">Institution Name</Label>
-                      <Input id="inst-name" defaultValue="National Institute of Technology" data-testid="input-inst-name" />
+                      <Input id="inst-name" value={instName} onChange={(e) => setInstName(e.target.value)} data-testid="input-inst-name" />
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="inst-domain">Primary Domain</Label>
-                      <Input id="inst-domain" defaultValue="nit.edu" data-testid="input-inst-domain" />
+                      <Input id="inst-domain" value={instDomain} onChange={(e) => setInstDomain(e.target.value)} data-testid="input-inst-domain" />
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="inst-lang">Default Language</Label>
-                      <Select defaultValue="en">
+                      <Select value={instLang} onValueChange={setInstLang}>
                         <SelectTrigger id="inst-lang" data-testid="select-inst-lang"><SelectValue /></SelectTrigger>
                         <SelectContent>
                           <SelectItem value="en">English</SelectItem>
                           <SelectItem value="hi">Hindi</SelectItem>
+                          <SelectItem value="mr">Marathi</SelectItem>
                           <SelectItem value="ta">Tamil</SelectItem>
+                          <SelectItem value="bn">Bengali</SelectItem>
                         </SelectContent>
                       </Select>
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="inst-year-start">Academic Year Start</Label>
-                      <Select defaultValue="july">
+                      <Select value={yearStart} onValueChange={setYearStart}>
                         <SelectTrigger id="inst-year-start" data-testid="select-year-start"><SelectValue /></SelectTrigger>
                         <SelectContent>
                           <SelectItem value="january">January</SelectItem>
@@ -91,20 +193,31 @@ export default function AdminSettings() {
                       <div className="flex h-14 w-36 items-center justify-center rounded-md border-2 border-dashed">
                         <Upload className="h-5 w-5 text-muted-foreground" />
                       </div>
-                      <Button variant="secondary" size="sm" data-testid="button-upload-logo">Upload Logo</Button>
+                      <Button variant="secondary" size="sm" disabled title="Custom logo upload coming in v2.1" data-testid="button-upload-logo">Upload Logo (v2.1)</Button>
                     </div>
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="brand-color">Brand Color</Label>
                     <div className="flex items-center gap-3">
-                      <Input id="brand-color" defaultValue="#355872" className="w-32 font-mono" data-testid="input-brand-color" />
-                      <div className="h-9 w-9 rounded-md" style={{ backgroundColor: "#355872" }} />
+                      <Input id="brand-color" value={brandColor} onChange={(e) => setBrandColor(e.target.value)} className="w-32 font-mono" data-testid="input-brand-color" />
+                      <div className="h-9 w-9 rounded-md border" style={{ backgroundColor: brandColor }} />
                       <Badge variant="outline" className="no-default-active-elevate text-xs bg-[#E8F5E9] text-[#2E8B6E]">
                         WCAG AA Pass (8.1:1)
                       </Badge>
                     </div>
                   </div>
-                  <Button onClick={() => toast({ title: "Settings saved", description: "Institution settings updated successfully." })} data-testid="button-save-institution">Save Changes</Button>
+                  <Button
+                    disabled={saveSectionMutation.isPending}
+                    onClick={() =>
+                      saveSectionMutation.mutate({
+                        section: "institution",
+                        payload: { name: instName, domain: instDomain, defaultLanguage: instLang, academicYearStart: yearStart, brandColor },
+                      })
+                    }
+                    data-testid="button-save-institution"
+                  >
+                    Save Changes
+                  </Button>
                 </CardContent>
               </Card>
             </TabsContent>
@@ -137,14 +250,25 @@ export default function AdminSettings() {
                   <div className="space-y-3">
                     <div className="flex items-center justify-between">
                       <Label htmlFor="self-enroll">Allow student self-enrollment for electives</Label>
-                      <Switch id="self-enroll" defaultChecked />
+                      <Switch id="self-enroll" checked={selfEnroll} onCheckedChange={setSelfEnroll} />
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="deadline">Elective selection deadline</Label>
-                      <Input id="deadline" type="date" defaultValue="2026-03-15" className="w-48" />
+                      <Input id="deadline" type="date" value={electiveDeadline} onChange={(e) => setElectiveDeadline(e.target.value)} className="w-48" />
                     </div>
                   </div>
-                  <Button onClick={() => toast({ title: "Settings saved" })} data-testid="button-save-academic">Save Changes</Button>
+                  <Button
+                    disabled={saveSectionMutation.isPending}
+                    onClick={() =>
+                      saveSectionMutation.mutate({
+                        section: "academicStructure",
+                        payload: { selfEnroll, electiveDeadline },
+                      })
+                    }
+                    data-testid="button-save-academic"
+                  >
+                    Save Changes
+                  </Button>
                 </CardContent>
               </Card>
             </TabsContent>
@@ -180,7 +304,15 @@ export default function AdminSettings() {
                         <Button variant="ghost" size="icon" onClick={() => setShowApiKey(!showApiKey)} aria-label={showApiKey ? "Hide key" : "Show key"}>
                           {showApiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                         </Button>
-                        <Button variant="ghost" size="icon" onClick={() => toast({ title: "Copied to clipboard" })} aria-label="Copy key">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(key.value).catch(() => {});
+                            toast({ title: "Masked reference copied", description: "Actual secret values are managed via server environment variables." });
+                          }}
+                          aria-label="Copy key reference"
+                        >
                           <Copy className="h-4 w-4" />
                         </Button>
                       </div>
@@ -202,8 +334,8 @@ export default function AdminSettings() {
                 <CardContent className="p-6 space-y-6">
                   <h3 className="font-serif text-sm font-semibold">Email Configuration</h3>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="space-y-2"><Label htmlFor="smtp-host">SMTP Host</Label><Input id="smtp-host" defaultValue="smtp.university.edu" /></div>
-                    <div className="space-y-2"><Label htmlFor="smtp-port">SMTP Port</Label><Input id="smtp-port" defaultValue="587" /></div>
+                    <div className="space-y-2"><Label htmlFor="smtp-host">SMTP Host</Label><Input id="smtp-host" value={smtpHost} onChange={(e) => setSmtpHost(e.target.value)} /></div>
+                    <div className="space-y-2"><Label htmlFor="smtp-port">SMTP Port</Label><Input id="smtp-port" value={smtpPort} onChange={(e) => setSmtpPort(e.target.value)} /></div>
                   </div>
                   <h3 className="font-serif text-sm font-semibold pt-4">Default Notification Preferences</h3>
                   <div className="space-y-3">
@@ -217,7 +349,17 @@ export default function AdminSettings() {
                       </div>
                     ))}
                   </div>
-                  <Button onClick={() => toast({ title: "Notification settings saved" })}>Save Changes</Button>
+                  <Button
+                    disabled={saveSectionMutation.isPending}
+                    onClick={() =>
+                      saveSectionMutation.mutate({
+                        section: "notifications",
+                        payload: { smtpHost, smtpPort: Number(smtpPort) || 587 },
+                      })
+                    }
+                  >
+                    Save Changes
+                  </Button>
                 </CardContent>
               </Card>
             </TabsContent>
@@ -229,28 +371,44 @@ export default function AdminSettings() {
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div className="space-y-2">
                       <Label htmlFor="session-timeout">Session Timeout (minutes)</Label>
-                      <Input id="session-timeout" type="number" defaultValue="30" />
+                      <Input id="session-timeout" type="number" value={sessionTimeout} onChange={(e) => setSessionTimeout(e.target.value)} />
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="min-password">Min Password Length</Label>
-                      <Input id="min-password" type="number" defaultValue="12" />
+                      <Input id="min-password" type="number" value={minPassword} onChange={(e) => setMinPassword(e.target.value)} />
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="audit-retention">Audit Log Retention (days)</Label>
-                      <Input id="audit-retention" type="number" defaultValue="365" />
+                      <Input id="audit-retention" type="number" value={auditRetention} onChange={(e) => setAuditRetention(e.target.value)} />
                     </div>
                   </div>
                   <div className="space-y-3">
                     <div className="flex items-center justify-between">
                       <Label>Require uppercase + number + special char</Label>
-                      <Switch defaultChecked />
+                      <Switch checked={requireStrongPw} onCheckedChange={setRequireStrongPw} />
                     </div>
                     <div className="flex items-center justify-between">
                       <Label>Two-factor authentication</Label>
-                      <Switch />
+                      <Switch checked={twoFactor} onCheckedChange={setTwoFactor} />
                     </div>
                   </div>
-                  <Button onClick={() => toast({ title: "Security settings saved" })}>Save Changes</Button>
+                  <Button
+                    disabled={saveSectionMutation.isPending}
+                    onClick={() =>
+                      saveSectionMutation.mutate({
+                        section: "security",
+                        payload: {
+                          sessionTimeout: Number(sessionTimeout) || 30,
+                          minPassword: Number(minPassword) || 12,
+                          auditRetention: Number(auditRetention) || 365,
+                          requireStrongPw,
+                          twoFactor,
+                        },
+                      })
+                    }
+                  >
+                    Save Changes
+                  </Button>
                 </CardContent>
               </Card>
             </TabsContent>
@@ -260,7 +418,7 @@ export default function AdminSettings() {
                 <CardContent className="p-6 space-y-6">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="font-serif text-sm font-semibold flex items-center gap-2"><BarChart3 className="h-4 w-4" /> API Usage — Current Billing Period</h3>
-                    <Button variant="secondary" size="sm" className="gap-1" data-testid="button-export-costs"><Copy className="h-3.5 w-3.5" /> Export CSV</Button>
+                    <Button variant="secondary" size="sm" className="gap-1" onClick={handleExportCosts} data-testid="button-export-costs"><Copy className="h-3.5 w-3.5" /> Export CSV</Button>
                   </div>
                   <div className="rounded-md border">
                     <table className="w-full" aria-label="Cost breakdown">

@@ -32,6 +32,41 @@ export default function AdminEnrollment() {
     enabled: !!user,
   });
 
+  const { data: enrollmentsData } = useQuery({
+    queryKey: ["admin-all-enrollments"],
+    queryFn: () => fetchWithAuth("/api/enrollments"),
+    enabled: !!user,
+  });
+
+  const { data: usersData } = useQuery({
+    queryKey: ["admin-users"],
+    queryFn: () => fetchWithAuth("/api/admin/users"),
+    enabled: !!user,
+  });
+
+  const promoteMutation = useMutation({
+    mutationFn: async (enrollmentId: string) => {
+      const token = localStorage.getItem("auth_token");
+      const res = await fetch(`/api/admin/enrollment/${enrollmentId}/promote`, {
+        method: "POST",
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ message: "Failed to promote student" }));
+        throw new Error(err.message);
+      }
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["admin-all-enrollments"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-course-offerings"] });
+      toast({ title: "Student promoted", description: "Enrollment status changed from waitlisted to active." });
+    },
+    onError: (err: Error) => {
+      toast({ title: "Promotion failed", description: err.message, variant: "destructive" });
+    },
+  });
+
   const bulkEnrollMutation = useMutation({
     mutationFn: async (courseOfferingId: string) => {
       const token = localStorage.getItem("auth_token");
@@ -89,11 +124,24 @@ export default function AdminEnrollment() {
   const displayCore = coreOfferings.length > 0 ? coreOfferings : offerings;
   const displayElective = electiveOfferings;
 
-  const waitlistData = [
-    { student: "Neha Verma", course: "CS305 AI", position: 1, status: "waitlisted" },
-    { student: "Amit Sharma", course: "CS305 AI", position: 2, status: "waitlisted" },
-    { student: "Deepak Jain", course: "CS304 Software Eng.", position: 3, status: "waitlisted" },
-  ];
+  const allEnrollments: any[] = Array.isArray(enrollmentsData) ? enrollmentsData : [];
+  const allUsers: any[] = Array.isArray(usersData) ? usersData : [];
+  const userById = new Map(allUsers.map((u: any) => [u.id, u]));
+  const offeringById = new Map(offerings.map((o: any) => [o.id, o]));
+
+  const waitlistData = allEnrollments
+    .filter((e: any) => e.status === "waitlisted")
+    .map((e: any, idx: number) => {
+      const student = userById.get(e.studentId);
+      const offering = offeringById.get(e.courseOfferingId);
+      return {
+        id: e.id,
+        student: student?.name || e.studentId,
+        course: offering?.course ? `${offering.course.code} ${offering.course.name}` : e.courseOfferingId,
+        position: idx + 1,
+        status: e.status,
+      };
+    });
 
   return (
     <div className="flex flex-col h-full">
@@ -231,15 +279,31 @@ export default function AdminEnrollment() {
                   </thead>
                   <tbody>
                     {waitlistData.map((w, i) => (
-                      <tr key={i} className={`border-b ${i % 2 === 1 ? "bg-[#EEF5FB]/30" : ""}`}>
+                      <tr key={w.id} className={`border-b ${i % 2 === 1 ? "bg-[#EEF5FB]/30" : ""}`}>
                         <td className="p-3 text-sm font-mono">{w.position}</td>
                         <td className="p-3 text-sm">{w.student}</td>
                         <td className="p-3 text-sm">{w.course}</td>
                         <td className="p-3 text-right">
-                          <Button variant="secondary" size="sm" className="text-xs" data-testid={`button-promote-${i}`}>Promote</Button>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            className="text-xs"
+                            disabled={promoteMutation.isPending}
+                            onClick={() => promoteMutation.mutate(w.id)}
+                            data-testid={`button-promote-${i}`}
+                          >
+                            Promote
+                          </Button>
                         </td>
                       </tr>
                     ))}
+                    {waitlistData.length === 0 && (
+                      <tr>
+                        <td colSpan={4} className="p-8 text-center text-sm text-muted-foreground">
+                          No students are currently waitlisted.
+                        </td>
+                      </tr>
+                    )}
                   </tbody>
                 </table>
               </div>

@@ -57,6 +57,8 @@ const adminNav = [
   { title: "Enrollment", url: "/admin/enrollment", icon: GraduationCap },
   { title: "Conversions", url: "/admin/conversions", icon: RefreshCw },
   { title: "Analytics", url: "/admin/analytics", icon: BarChart3 },
+  { title: "Messages", url: "/messages", icon: MessageSquare },
+  { title: "Announcements", url: "/announcements", icon: Megaphone },
   { title: "Settings", url: "/admin/settings", icon: Settings },
 ];
 
