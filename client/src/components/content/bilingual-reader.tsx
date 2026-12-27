@@ -148,7 +148,6 @@ export function BilingualReader({
   const [usingOfflineFallback, setUsingOfflineFallback] = useState(false);
   const [activeCaptionId, setActiveCaptionId] = useState<string | null>(null);
   const autoTriedLangsRef = useRef<Set<string>>(new Set());
-  const [autoRequestedLangs, setAutoRequestedLangs] = useState<Record<string, boolean>>({});
 
   // Load any previously saved IndexedDB bundle for offline study
   useEffect(() => {
@@ -287,25 +286,6 @@ export function BilingualReader({
     !usingOfflineFallback && lessonData?.languageAdaptations
       ? lessonData.languageAdaptations[selectedLang] || null
       : null;
-
-  // Automatically generate on-demand translation when user switches to Hindi, Marathi, Tamil, or Bengali
-  // on a published lesson (or when a teacher/admin views any lesson)
-  const canRequestAdaptation =
-    isOnline &&
-    Boolean(user) &&
-    Boolean(lessonData) &&
-    !usingOfflineFallback &&
-    selectedLang !== "en" &&
-    !activeAdaptation &&
-    (isReviewer || lessonData?.publishStatus === "published");
-
-  useEffect(() => {
-    const requestKey = `${contentId}:${selectedLang}`;
-    if (canRequestAdaptation && !adaptMutation.isPending && !autoRequestedLangs[requestKey]) {
-      setAutoRequestedLangs((prev) => ({ ...prev, [requestKey]: true }));
-      adaptMutation.mutate(selectedLang);
-    }
-  }, [canRequestAdaptation, contentId, selectedLang, adaptMutation.isPending, autoRequestedLangs]);
 
   const sections: AdaptedLessonSection[] = useMemo(() => {
     if (usingOfflineFallback && cachedBundle) {

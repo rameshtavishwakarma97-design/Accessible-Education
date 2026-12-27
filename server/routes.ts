@@ -6,8 +6,9 @@ import multer from "multer";
 import path from "path";
 import fs from "fs";
 import mime from "mime-types";
-import { KokoroTTS } from "kokoro-js";
+import { generateKokoroAudioOffThread } from "./services/kokoroService";
 import {
+  SUPPORTED_LANGUAGE_CODES,
   SUPPORTED_LANGUAGES,
   ACCESSIBILITY_PRESETS,
   adaptRequestSchema,
@@ -47,38 +48,6 @@ const upload = multer({
   }),
   limits: { fileSize: 50 * 1024 * 1024 },
 });
-
-let kokoroTTS: any = null;
-let kokoroLoading = false;
-let kokoroReady = false;
-
-export async function getKokoroTTS() {
-  if (kokoroReady && kokoroTTS) return kokoroTTS;
-  if (kokoroLoading) {
-    // Wait for existing load
-    while (kokoroLoading) {
-      await new Promise(r => setTimeout(r, 200));
-    }
-    return kokoroTTS;
-  }
-  kokoroLoading = true;
-  try {
-    console.log("[Kokoro] Loading TTS model (first time may take 30s)...");
-    kokoroTTS = await KokoroTTS.from_pretrained(
-      "onnx-community/Kokoro-82M-v1.0-ONNX",
-      { dtype: "q8", device: "cpu" }
-    );
-    kokoroReady = true;
-    console.log("[Kokoro] TTS model ready \u2713");
-    return kokoroTTS;
-  } catch (err) {
-    console.error("[Kokoro] Failed to load TTS model:", err);
-    kokoroLoading = false;
-    throw err;
-  } finally {
-    kokoroLoading = false;
-  }
-}
 
 function sanitizeUser(user: any) {
   const { passwordHash, ...rest } = user;
@@ -143,15 +112,19 @@ export async function registerRoutes(
     (req: Request, res: Response) => {
       const { contentId, filename } = req.params as { contentId: string, filename: string };
 
-      // Security: validate contentId is a UUID and filename has no path traversal
-      const uuidRegex = /^[0-9a-f-]{36}$/i;
+      // Security: validate contentId (supports UUIDs and seeded/curated IDs) and filename without path traversal
+      const safeContentId = /^[a-zA-Z0-9_-]{1,80}$/;
       const safeFilename = /^[a-zA-Z0-9._-]+$/;
 
-      if (!uuidRegex.test(contentId) || !safeFilename.test(filename)) {
+      if (!safeContentId.test(contentId) || !safeFilename.test(filename) || filename.includes("..")) {
         return res.status(400).json({ error: 'Invalid file path' });
       }
 
-      const filePath = path.join(process.cwd(), 'uploads', 'converted', contentId, filename);
+      const baseDir = path.resolve(process.cwd(), 'uploads', 'converted');
+      const filePath = path.resolve(baseDir, contentId, filename);
+      if (!filePath.startsWith(baseDir + path.sep)) {
+        return res.status(400).json({ error: 'Invalid file path' });
+      }
 
       if (!fs.existsSync(filePath)) {
         console.error('[FileServe] File not found:', filePath);
@@ -512,11 +485,18 @@ export async function registerRoutes(
       const co = await storage.getCourseOffering(courseOfferingId);
       if (!co) return res.status(404).json({ message: "Course offering not found" });
 
-      // Find students in the same institute, filtering by division if applicable
+      // Find active students in the same institute, respecting offering divisions when specified
       const allUsers = await storage.listUsers();
-      const students = allUsers.filter((u: any) =>
-        u.role === "student" && u.status === "active" && u.instituteId === co.instituteId
+      const offeringDivs = Array.isArray(co.divisions)
+        ? (co.divisions as string[]).map((d) => String(d).trim().toUpperCase()).filter(Boolean)
+        : [];
+      const instituteStudents = allUsers.filter((u: any) =>
+        u.role === "student" && u.status === "active" && (!co.instituteId || u.instituteId === co.instituteId)
       );
+      const divisionMatched = offeringDivs.length > 0
+        ? instituteStudents.filter((u: any) => u.division && offeringDivs.includes(String(u.division).trim().toUpperCase()))
+        : instituteStudents;
+      const students = divisionMatched.length > 0 ? divisionMatched : instituteStudents;
 
       // Get existing enrollments to avoid duplicates
       const existing = await storage.listEnrollments({ courseOfferingId });
@@ -833,8 +813,10 @@ export async function registerRoutes(
       const co = await storage.getCourseOffering(offeringId);
       if (!co) return res.status(404).json({ message: "Course offering not found" });
       const { teacherId, sectionNames } = req.body;
-      const currentTeachers = (co.teachers as any[]) || [];
-      currentTeachers.push({ teacherId, sectionNames: sectionNames || [], assignedAt: new Date().toISOString() });
+      const currentTeachers = [...((co.teachers as any[]) || [])];
+      if (!currentTeachers.some((t: any) => t.teacherId === teacherId)) {
+        currentTeachers.push({ teacherId, sectionNames: sectionNames || [], assignedAt: new Date().toISOString() });
+      }
       const updated = await storage.updateCourseOffering(offeringId, { teachers: currentTeachers });
       res.json(updated);
     } catch (error: any) {
@@ -898,6 +880,22 @@ export async function registerRoutes(
 
       await storage.updateEnrollment(enrollmentId, { status: "withdrawn" });
       res.json({ message: "Unenrolled successfully" });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/admin/enrollment/:id/promote", requireAuth, requireRole("admin"), async (req: Request, res: Response) => {
+    try {
+      const { id } = req.params as { id: string };
+      const enrollment = await storage.getEnrollment(id);
+      if (!enrollment) return res.status(404).json({ message: "Enrollment not found" });
+      const updated = await storage.updateEnrollment(id, { status: "active" });
+      const co = await storage.getCourseOffering(enrollment.courseOfferingId);
+      if (co && enrollment.status === "waitlisted") {
+        await storage.updateCourseOffering(co.id, { studentCount: (co.studentCount || 0) + 1 });
+      }
+      res.json(updated);
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
@@ -1065,23 +1063,49 @@ export async function registerRoutes(
         uploadedBy: uploadedBy as string,
       });
       const isReviewer = req.user!.role === "teacher" || req.user!.role === "admin";
+      const allOfferings = await storage.listCourseOfferings();
+      const allCourses = await storage.listCourses();
+      const courseById = new Map(allCourses.map((c) => [c.id, c]));
+      const offeringCourseMap = new Map(
+        allOfferings.map((o) => {
+          const course = courseById.get(o.courseId);
+          return [o.id, course ? `${course.code} ${course.name}` : "Course"];
+        })
+      );
+
       const enriched = list.map((item) => {
           const formatStatuses = deriveFormatStatuses(item, { forReviewer: isReviewer });
           const formats = deriveReadyFormats(item, { forReviewer: isReviewer });
 
           const t1Done = formatStatuses.transcript === "COMPLETED" && formatStatuses.audio === "COMPLETED";
-          const t1Active = item.transcriptStatus === "PENDING" || item.audioStatus === "PENDING" ||
-                           item.publishStatus === "converting";
-          const t2Done = (formatStatuses.simplified === "COMPLETED" || formatStatuses.simplified === "READYFORREVIEW") &&
-                         formatStatuses.high_contrast === "COMPLETED";
-          const t2Active = item.simplifiedStatus === "PENDING" || item.highContrastStatus === "PENDING";
+          const t1Active =
+            item.publishStatus === "converting" ||
+            (!t1Done && (item.transcriptStatus === "PENDING" || item.audioStatus === "PENDING"));
+          const t2Review =
+            formatStatuses.simplified === "READYFORREVIEW" ||
+            item.publishStatus === "review_required";
+          const t2Done =
+            !t2Review &&
+            (formatStatuses.simplified === "COMPLETED" ||
+              formatStatuses.braille === "COMPLETED" ||
+              item.publishStatus === "published");
+          const t2Active =
+            !t2Done &&
+            !t2Review &&
+            (item.publishStatus === "converting" || item.simplifiedStatus === "PENDING");
 
           const conversionProgress = {
             tier1: t1Done ? "completed" : t1Active ? "in_progress" : "pending",
-            tier2: t2Done ? "completed" : t2Active ? "in_progress" : "pending",
+            tier2: t2Review ? "ready_for_review" : t2Done ? "completed" : t2Active ? "in_progress" : "pending",
           };
 
-          return { ...item, formats, formatStatuses, conversionProgress };
+          return {
+            ...item,
+            courseName: offeringCourseMap.get(item.courseOfferingId) || "Course",
+            formats,
+            formatStatuses,
+            conversionProgress,
+          };
         });
         res.json(enriched);
     } catch (error: any) {
@@ -1115,14 +1139,131 @@ export async function registerRoutes(
       if (!item) return res.status(404).json({ message: "Content item not found" });
 
       const formatKey = req.params.format as string;
+      const rawLang = typeof req.query.lang === "string" ? req.query.lang.trim().toLowerCase() : "";
+      const requestedLang = (SUPPORTED_LANGUAGE_CODES as readonly string[]).includes(rawLang)
+        ? (rawLang as SupportedLanguage)
+        : undefined;
+      const isReviewer = req.user!.role === 'teacher' || req.user!.role === 'admin';
       const formats = (item.availableFormats as Record<string, any>) || {};
-      const formatData = formats[formatKey];
+      let formatData = formats[formatKey];
+
+      if (!formatData && formatKey === "high_contrast") {
+        formatData = formats["highContrast"];
+      }
+
+      // Fall back to explicit column paths/statuses when availableFormats is missing/stale
+      if (!formatData || !formatData.path) {
+        const columnFallbackMap: Record<string, { path?: string | null; status?: string | null }> = {
+          original: { path: item.originalFilePath, status: "COMPLETED" },
+          transcript: { path: item.transcriptPath, status: item.transcriptStatus },
+          simplified: { path: item.simplifiedPath, status: item.simplifiedStatus },
+          braille: { path: item.braillePath, status: item.brailleStatus },
+          high_contrast: { path: item.highContrastPath, status: item.highContrastStatus },
+          highContrast: { path: item.highContrastPath, status: item.highContrastStatus },
+        };
+        const fb = columnFallbackMap[formatKey];
+        if (fb?.path) {
+          formatData = {
+            path: fb.path,
+            status: fb.status || "COMPLETED",
+          };
+        }
+      }
+
+      // Helper: self-heal text-based formats dynamically from canonicalGraph / adaptations
+      // so Railway/ephemeral containers, seeded rows, and non-English simplified requests never 404.
+      const serveSynthesizedTextFormat = async (
+        key: string,
+        lang?: SupportedLanguage
+      ): Promise<boolean> => {
+        const lower = key.toLowerCase();
+        if (lower !== "transcript" && lower !== "simplified" && lower !== "braille") {
+          return false;
+        }
+        const graph = await ensureCanonicalGraphForContent(item);
+        const adaptations = {
+          ...((item.languageAdaptations as Record<string, LanguageAdaptation> | null) || {}),
+        };
+
+        let targetAdapt: LanguageAdaptation | null = null;
+        if (lower === "simplified" && lang && lang !== "en") {
+          const existingLang = adaptations[lang];
+          if (
+            existingLang &&
+            (isReviewer ||
+              existingLang.status === "APPROVED" ||
+              (item.publishStatus === "published" && existingLang.status === "READY_FOR_REVIEW"))
+          ) {
+            targetAdapt = existingLang;
+          } else if (isReviewer || item.publishStatus === "published") {
+            const generated = await adaptLessonToLanguage(graph, lang);
+            adaptations[lang] = generated;
+            const totalCost = Object.values(adaptations).reduce(
+              (sum, a) => sum + (a?.estimatedCostUsd || 0),
+              0
+            );
+            await storage.updateContentItem(item.id, {
+              canonicalGraph: graph,
+              languageAdaptations: adaptations,
+              estimatedCostUsd: Number(totalCost.toFixed(4)),
+            });
+            targetAdapt = generated;
+          }
+        } else {
+          targetAdapt = adaptations["en"] || Object.values(adaptations).find(Boolean) || null;
+        }
+
+        let textBody = "";
+        if (lower === "simplified" && targetAdapt?.sections?.length) {
+          textBody = targetAdapt.sections
+            .map((s) => `${s.heading ? `${s.heading}\n` : ""}${s.simplifiedText || s.bilingualText || s.originalText}`)
+            .join("\n\n");
+        } else if (graph?.extractedPages?.length) {
+          textBody = graph.extractedPages
+            .map((p) => {
+              const body = p.rawText || (p.paragraphs || []).map((para) => para.text).join("\n\n");
+              return `${p.heading ? `${p.heading}\n` : ""}${body}`;
+            })
+            .join("\n\n");
+        } else {
+          textBody = `${item.title}\n\n${item.description || "Structured lesson content."}`;
+        }
+
+        if (lower === "braille") {
+          const { generateBraille: genBraille } = await import("./services/conversionService");
+          const brf = genBraille(textBody);
+          res.setHeader("Content-Type", "text/plain; charset=utf-8");
+          res.send(brf);
+          return true;
+        }
+
+        const langSuffix =
+          lower === "simplified" && lang && lang !== "en"
+            ? ` — Simplified Notes (${SUPPORTED_LANGUAGES[lang].name})\n\n`
+            : lower === "simplified"
+              ? " — Simplified Notes\n\n"
+              : "\n\n";
+        const header = `${item.title}${langSuffix}`;
+        res.setHeader("Content-Type", "text/plain; charset=utf-8");
+        res.send(textBody.startsWith(item.title) ? textBody : `${header}${textBody}`);
+        return true;
+      };
+
+      // Non-English simplified notes are always served from localized adaptations (never the static English file)
+      if (formatKey === "simplified" && requestedLang && requestedLang !== "en") {
+        if (!isReviewer && item.publishStatus !== "published") {
+          return res.status(403).json({
+            message: "This lesson is awaiting faculty review and approval.",
+          });
+        }
+        if (await serveSynthesizedTextFormat("simplified", requestedLang)) return;
+      }
 
       if (!formatData || !formatData.path) {
+        if (await serveSynthesizedTextFormat(formatKey, requestedLang)) return;
         return res.status(404).json({ message: `Format '${formatKey}' not available` });
       }
 
-      const isReviewer = req.user!.role === 'teacher' || req.user!.role === 'admin';
       const allowedStatuses = isReviewer
         ? ['COMPLETED', 'APPROVED', 'READYFORREVIEW']
         : ['COMPLETED', 'APPROVED'];
@@ -1139,6 +1280,7 @@ export async function registerRoutes(
       const ext = filePath.split('.').pop()?.toLowerCase() || '';
       const mimeMap: Record<string, string> = {
         'txt': 'text/plain; charset=utf-8',
+        'brf': 'text/plain; charset=utf-8',
         'pdf': 'application/pdf',
         'html': 'text/html; charset=utf-8',
         'mp3': 'audio/mpeg',
@@ -1146,24 +1288,41 @@ export async function registerRoutes(
       };
       const contentType = mimeMap[ext] || 'application/octet-stream';
 
-      // Check if this is an Azure Blob path (no drive letter or absolute path prefix)
-      const isAzurePath = !path.isAbsolute(filePath) && !filePath.startsWith('.');
-
-      if (isAzurePath) {
-        // Fetch from Azure Blob Storage
-        const { downloadBuffer } = await import('./services/blobStorage');
-        const buffer = await downloadBuffer(filePath);
-        if (!buffer) return res.status(404).json({ message: "File not found in blob storage" });
-        res.setHeader('Content-Type', contentType);
-        res.send(buffer);
+      // Resolve local disk candidate first (supports both absolute paths and relative uploads/ paths)
+      const normalizedSlashes = filePath.replace(/\\/g, '/');
+      const localCandidates: string[] = [];
+      if (path.isAbsolute(filePath)) {
+        localCandidates.push(filePath);
       } else {
-        // Read from local disk
-        if (!fs.existsSync(filePath)) {
-          return res.status(404).json({ message: "File not found on disk" });
+        localCandidates.push(path.join(process.cwd(), normalizedSlashes));
+        if (normalizedSlashes.startsWith('converted/')) {
+          localCandidates.push(path.join(process.cwd(), 'uploads', normalizedSlashes));
         }
-        res.setHeader('Content-Type', contentType);
-        res.send(fs.readFileSync(filePath));
       }
+      const existingLocalPath = localCandidates.find((p) => fs.existsSync(p));
+      if (existingLocalPath) {
+        res.setHeader('Content-Type', contentType);
+        return res.send(fs.readFileSync(existingLocalPath));
+      }
+
+      // Check Azure Blob if configured and path looks like a blob key
+      const isAzurePath = !path.isAbsolute(filePath) && !normalizedSlashes.startsWith('uploads/') && !normalizedSlashes.startsWith('.');
+      if (isAzurePath) {
+        try {
+          const { downloadBuffer } = await import('./services/blobStorage');
+          const buffer = await downloadBuffer(filePath);
+          if (buffer) {
+            res.setHeader('Content-Type', contentType);
+            return res.send(buffer);
+          }
+        } catch {
+          // Fall through to self-healing synthesis below
+        }
+      }
+
+      // Self-heal if file is missing on ephemeral disk (e.g. Railway redeploy)
+      if (await serveSynthesizedTextFormat(formatKey)) return;
+      return res.status(404).json({ message: "File not found on disk" });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
@@ -1254,91 +1413,39 @@ export async function registerRoutes(
 
   // ── KOKORO TTS GENERATION ───────────────────────────────────
   app.post("/api/tts/generate", requireAuth, async (req: Request, res: Response) => {
+    const controller = new AbortController();
+    const onClose = () => {
+      if (!res.writableEnded) {
+        controller.abort();
+      }
+    };
+    req.on("close", onClose);
+
     try {
-      const { text, voice = "af_bella", contentId } = req.body;
+      const { text, voice = "af_bella" } = req.body;
       if (!text) return res.status(400).json({ message: "text is required" });
 
-      const cacheDir = path.join(process.cwd(), "uploads", "tts-cache");
-      if (!fs.existsSync(cacheDir)) fs.mkdirSync(cacheDir, { recursive: true });
+      // Run Kokoro ONNX inference in a dedicated worker thread so Express never hangs
+      const cachePath = await generateKokoroAudioOffThread(
+        String(text),
+        String(voice),
+        controller.signal
+      );
 
-      // Cache key based on full text hash
-      const crypto = await import("crypto");
-      const textHash = crypto
-        .createHash("md5")
-        .update(`${voice}:${text}`)
-        .digest("hex");
-      const cachePath = path.join(cacheDir, `${textHash}.wav`);
-
-      if (fs.existsSync(cachePath)) {
-        res.setHeader("Content-Type", "audio/wav");
-        res.setHeader("Cache-Control", "public, max-age=86400");
-        return fs.createReadStream(cachePath).pipe(res);
-      }
-
-      const tts = await getKokoroTTS();
-
-      // ── CHUNK LONG TEXT ──────────────────────────────────────
-      // Split on sentence boundaries, group into ~400 char chunks
-      const sentences = text.match(/[^.!?]+[.!?]+[\s]*/g) || [text];
-      const chunks: string[] = [];
-      let current = "";
-      for (const sentence of sentences) {
-        if ((current + sentence).length > 400 && current.length > 0) {
-          chunks.push(current.trim());
-          current = sentence;
-        } else {
-          current += sentence;
-        }
-      }
-      if (current.trim()) chunks.push(current.trim());
-      // ── END CHUNKING ─────────────────────────────────────────
-
-      if (chunks.length === 1) {
-        // Single chunk — save directly
-        const audio = await tts.generate(chunks[0], { voice });
-        await audio.save(cachePath);
-      } else {
-        // Multiple chunks — generate each, concatenate raw PCM, write WAV
-        const audioBuffers: Buffer[] = [];
-        let sampleRate = 24000;
-        let numChannels = 1;
-
-        for (const chunk of chunks) {
-          const chunkPath = path.join(
-            cacheDir,
-            `${textHash}_chunk_${audioBuffers.length}.wav`
-          );
-          const audio = await tts.generate(chunk, { voice });
-          await audio.save(chunkPath);
-
-          // Read WAV — skip 44-byte header for all but first
-          const wavBuffer = fs.readFileSync(chunkPath);
-          audioBuffers.push(
-            audioBuffers.length === 0
-              ? wavBuffer                   // keep header from first chunk
-              : wavBuffer.slice(44)         // strip header from rest
-          );
-          fs.unlinkSync(chunkPath);         // cleanup temp chunk file
-        }
-
-        // Fix the data size in the WAV header of the combined buffer
-        const combined = Buffer.concat(audioBuffers);
-        const dataSize = combined.length - 44;
-        combined.writeUInt32LE(dataSize + 36, 4);   // RIFF chunk size
-        combined.writeUInt32LE(dataSize, 40);        // data chunk size
-        fs.writeFileSync(cachePath, combined);
-      }
+      if (controller.signal.aborted || res.writableEnded) return;
 
       res.setHeader("Content-Type", "audio/wav");
       res.setHeader("Cache-Control", "public, max-age=86400");
       fs.createReadStream(cachePath).pipe(res);
-
     } catch (error: any) {
+      if (controller.signal.aborted || res.writableEnded) return;
       console.error("[Kokoro] Generation error:", error);
       res.status(500).json({
         message: "TTS generation failed.",
         error: error.message,
       });
+    } finally {
+      req.off("close", onClose);
     }
   });
 
@@ -1382,7 +1489,16 @@ export async function registerRoutes(
   app.get("/api/content/:contentId/format-url", requireAuth, async (req: Request, res: Response) => {
     try {
       const { contentId } = req.params as { contentId: string };
-      const { format, redirect: shouldRedirect } = req.query as { format: string; redirect?: string };
+      const { format, redirect: shouldRedirect, lang } = req.query as {
+        format: string;
+        redirect?: string;
+        lang?: string;
+      };
+      const normalizedLang = typeof lang === "string" ? lang.trim().toLowerCase() : "";
+      const isNonEnglishLang =
+        normalizedLang !== "" &&
+        normalizedLang !== "en" &&
+        (SUPPORTED_LANGUAGE_CODES as readonly string[]).includes(normalizedLang);
 
       const item = await storage.getContentItem(contentId);
       if (!item) return res.status(404).json({ error: 'Content item not found' });
@@ -1394,7 +1510,15 @@ export async function registerRoutes(
         });
       }
 
+      // Route non-English simplified notes through the localized format endpoint
+      if (format === "simplified" && isNonEnglishLang) {
+        const url = `/api/content/${contentId}/format/simplified?lang=${normalizedLang}`;
+        if (shouldRedirect === "true") return res.redirect(url);
+        return res.json({ url, source: "local" });
+      }
+
       const pathMap: Record<string, string | null> = {
+        original: (item as any).originalFilePath ?? null,
         transcript: (item as any).transcriptPath ?? null,
         simplified: (item as any).simplifiedPath ?? null,
         audio: (item as any).audioPath ?? null,
@@ -1409,48 +1533,51 @@ export async function registerRoutes(
 
       const filePath = pathMap[format] ?? fallbackPath ?? null;
 
+      const selfHealable = format === "transcript" || format === "simplified" || format === "braille";
+
       if (!filePath) {
+        if (selfHealable) {
+          const url = `/api/content/${contentId}/format/${format}`;
+          if (shouldRedirect === "true") return res.redirect(url);
+          return res.json({ url, source: "local" });
+        }
         return res.status(404).json({
           error: `Format '${format}' is not yet available for this content item.`
         });
       }
 
-      // Check if this is an Azure blob path (starts with "converted/") 
-      // or a local path (starts with "uploads/")
-      const isAzurePath = filePath.startsWith('converted/');
-      const isLocalPath = filePath.startsWith('uploads/') || filePath.includes('\\');
+      const normalizedSlashes = filePath.replace(/\\/g, "/");
+      const isAzurePath = normalizedSlashes.startsWith("converted/");
 
-      // PREFER LOCAL: check if the file actually exists on disk (fallback/dev mode)
-      const relativeLocalPath = filePath.startsWith('converted/') ? `uploads/${filePath}` : filePath;
-      const absoluteLocalPath = path.join(process.cwd(), relativeLocalPath);
+      // Check local disk first (handles both Windows/POSIX absolute paths and relative paths)
+      const relativeLocalPath = normalizedSlashes.startsWith("converted/")
+        ? `uploads/${normalizedSlashes}`
+        : normalizedSlashes.replace(/^.*uploads\//, "uploads/");
+      const absoluteLocalPath = path.isAbsolute(filePath)
+        ? filePath
+        : path.join(process.cwd(), relativeLocalPath);
 
       if (fs.existsSync(absoluteLocalPath)) {
-        const url = `/api/content/file/${relativeLocalPath.replace(/\\/g, '/')}`;
-        if (shouldRedirect === 'true') return res.redirect(url);
-        return res.json({ url, source: 'local' });
+        const url = `/api/content/file/${relativeLocalPath}`;
+        if (shouldRedirect === "true") return res.redirect(url);
+        return res.json({ url, source: "local" });
       }
 
       if (isAzurePath) {
-        // Azure: generate public URL (container has public blob access)
-        const { getBlobUrl } = await import('./services/blobStorage');
+        const { getBlobUrl } = await import("./services/blobStorage");
         const url = getBlobUrl(filePath);
-        if (shouldRedirect === 'true') return res.redirect(url);
-        return res.json({ url, source: 'azure' });
+        if (shouldRedirect === "true") return res.redirect(url);
+        return res.json({ url, source: "azure" });
       }
 
-      if (isLocalPath) {
-        // Local: serve the file directly from disk via a signed server route
-        // Return a server-relative URL that our /api/content/file/* endpoint will serve
-        const normalizedPath = filePath.replace(/\\\\/g, '/').replace(/^.*uploads\//, 'uploads/');
-        const url = `/api/content/file/${normalizedPath}`;
-        if (shouldRedirect === 'true') return res.redirect(url);
-        return res.json({
-          url,
-          source: 'local'
-        });
+      // If file is missing on disk (e.g. fresh container / Railway), route to self-healing endpoint
+      if (selfHealable) {
+        const url = `/api/content/${contentId}/format/${format}`;
+        if (shouldRedirect === "true") return res.redirect(url);
+        return res.json({ url, source: "local" });
       }
 
-      return res.status(400).json({ error: 'Unrecognized file path format' });
+      return res.status(404).json({ error: `Format '${format}' file is not available.` });
 
     } catch (err: any) {
       console.error('[FormatURL] Error:', err.message);
@@ -1500,11 +1627,20 @@ export async function registerRoutes(
     }
   });
 
-  app.get("/api/conversions/my-queue", requireAuth, requireRole("teacher", "admin"), async (_req: Request, res: Response) => {
+  app.get("/api/conversions/my-queue", requireAuth, requireRole("teacher", "admin"), async (req: Request, res: Response) => {
     try {
       const allJobs = await storage.listConversionJobs();
       const activeStatuses = new Set(["pending", "in_progress", "ready_for_review", "failed"]);
-      const list = allJobs.filter((j) => activeStatuses.has(String(j.status)));
+      let list = allJobs.filter((j) => activeStatuses.has(String(j.status)));
+      if (req.user!.role === "teacher") {
+        const allOfferings = await storage.listCourseOfferings();
+        const myOfferingIds = new Set(
+          allOfferings
+            .filter((co) => ((co.teachers as any[]) || []).some((t: any) => t.teacherId === req.user!.userId))
+            .map((co) => co.id)
+        );
+        list = list.filter((j) => Boolean(j.courseOfferingId) && myOfferingIds.has(j.courseOfferingId!));
+      }
       res.json(list);
     } catch (error: any) {
       res.status(500).json({ message: error.message });
@@ -1991,62 +2127,24 @@ export async function registerRoutes(
           ? req.body.courseOfferingId.trim()
           : undefined;
 
-      const expectedMemberIds = Array.from(
-        new Set([creator.id, ...resolvedRecipients.map((u) => u.id)])
-      ).sort();
+      const participantSetKey = (list: Array<{ id?: string } | string>) =>
+        Array.from(
+          new Set(
+            list
+              .map((p) => (typeof p === "string" ? p : p?.id))
+              .filter(Boolean)
+          )
+        )
+          .sort()
+          .join(",");
+      const desiredKey = participantSetKey(participants);
 
       // Resume existing direct thread with the exact same member set instead of creating duplicates
       if (!courseOfferingId) {
         const existingThreads = await storage.listThreads({ participantId: creator.id });
-        const duplicateThread = existingThreads.find((t: any) => {
-          if (t.scope !== "direct") return false;
-          const memberIds = Array.from(
-            new Set(
-              ((t.participants as any[]) || [])
-                .map((p: any) => (typeof p === "string" ? p : p?.id))
-                .filter(Boolean)
-            )
-          ).sort();
-          return (
-            memberIds.length === expectedMemberIds.length &&
-            memberIds.every((id, idx) => id === expectedMemberIds[idx])
-          );
-        });
-
-        if (duplicateThread) {
-          if (initialMessage) {
-            await storage.createMessage({
-              threadId: duplicateThread.id,
-              senderId: creator.id,
-              senderName: creator.name,
-              senderRole: creator.role,
-              content: initialMessage.slice(0, 5000),
-              type: "text",
-              read: false,
-            });
-            await storage.updateThread(duplicateThread.id, {
-              lastMessage: initialMessage.slice(0, 200),
-              lastMessageTime: new Date(),
-              unreadCount: (duplicateThread.unreadCount || 0) + 1,
-            });
-          }
-          return res.status(200).json({
-            ...duplicateThread,
-            reused: true,
-            unreadCount: 0,
-          });
-        }
-      }
-
-      const participantSetKey = (list: Array<{ id?: string }>) =>
-        Array.from(new Set(list.map((p) => p.id).filter(Boolean))).sort().join(",");
-      const desiredKey = participantSetKey(participants);
-
-      if (!req.body?.courseOfferingId) {
-        const existingThreads = await storage.listThreads({ userId: creator.id });
         const duplicate = existingThreads.find(
           (t: any) =>
-            !t.courseOfferingId &&
+            (t.scope === "direct" || !t.courseOfferingId) &&
             Array.isArray(t.participants) &&
             participantSetKey(t.participants) === desiredKey
         );
@@ -2065,9 +2163,15 @@ export async function registerRoutes(
           }
           const updated = await storage.updateThread(duplicate.id, {
             ...(subject && !duplicate.courseName ? { courseName: subject } : {}),
-            ...(initialMessage ? { lastMessage: initialMessage.slice(0, 200), lastMessageTime: now } : {}),
+            ...(initialMessage
+              ? {
+                  lastMessage: initialMessage.slice(0, 200),
+                  lastMessageTime: now,
+                  unreadCount: (duplicate.unreadCount || 0) + 1,
+                }
+              : {}),
           });
-          return res.status(200).json({ ...(updated || duplicate), unreadCount: 0, resumed: true });
+          return res.status(200).json({ ...(updated || duplicate), unreadCount: 0, reused: true });
         }
       }
 
@@ -2420,7 +2524,10 @@ export async function registerRoutes(
       const teacherOfferings = allOfferings.filter(co =>
         (co.teachers as any[] || []).some((t: any) => t.teacherId === req.params.id)
       );
-      const pendingJobs = await storage.listConversionJobs({ status: "ready_for_review" });
+      const offeringIds = new Set(teacherOfferings.map((co) => co.id));
+      const pendingJobs = (await storage.listConversionJobs({ status: "ready_for_review" })).filter(
+        (j) => Boolean(j.courseOfferingId) && offeringIds.has(j.courseOfferingId!)
+      );
 
       res.json({
         assignedOfferings: teacherOfferings.length,
@@ -2460,8 +2567,14 @@ export async function registerRoutes(
       const insts = await storage.listInstitutes();
       if (insts.length === 0) return res.status(404).json({ message: "No institute found" });
 
+      const section = req.params.section as string;
+      const allowedSections = new Set(["institution", "branding", "apiKeys", "integrations", "notifications", "security"]);
+      if (!allowedSections.has(section)) {
+        return res.status(400).json({ message: `Unsupported settings section '${section}'` });
+      }
+
       const updateData: any = {};
-      updateData[req.params.section as string] = req.body;
+      updateData[section] = req.body;
 
       const settings = await storage.upsertPlatformSettings(insts[0].id, updateData);
       res.json(settings);
@@ -2551,7 +2664,11 @@ export async function registerRoutes(
         };
       }));
 
-      const pendingReviews = await storage.listConversionJobs({ status: "ready_for_review" });
+      const myOfferingIds = new Set(myOfferings.map((co) => co.id));
+      const allPendingReviews = await storage.listConversionJobs({ status: "ready_for_review" });
+      const pendingReviews = allPendingReviews.filter(
+        (j) => Boolean(j.courseOfferingId) && myOfferingIds.has(j.courseOfferingId!)
+      );
 
       res.json({
         courses: coursesData,

@@ -11,7 +11,12 @@ import { TTSAudioPlayer } from "@/components/content/TTSAudioPlayer";
 import { BilingualReader, type LessonGraphResponse } from "@/components/content/bilingual-reader";
 import { ExamCoachPanel } from "@/components/content/exam-coach-panel";
 import { loadOfflineBundle, useOnlineStatus } from "@/lib/offline-store";
-import type { OfflineStudyBundle } from "@shared/lessonContract";
+import {
+  SUPPORTED_LANGUAGE_CODES,
+  SUPPORTED_LANGUAGES,
+  type OfflineStudyBundle,
+  type SupportedLanguage,
+} from "@shared/lessonContract";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useAuth } from "@/lib/auth-context";
@@ -239,7 +244,9 @@ export default function ContentViewer() {
       for (const format of allFormats) {
         try {
           const token = localStorage.getItem("auth_token");
-          const res = await fetch(`/api/content/${id}/format-url?format=${format}`, {
+          const langSuffix =
+            format === "simplified" ? `&lang=${encodeURIComponent(preferences.primaryLanguage)}` : "";
+          const res = await fetch(`/api/content/${id}/format-url?format=${format}${langSuffix}`, {
             headers: { Authorization: `Bearer ${token}` },
           });
           const data = await res.json();
@@ -314,8 +321,11 @@ export default function ContentViewer() {
     return () => clearInterval(interval);
   }, [id, progress, isOnline]);
 
-  // Fetch file bytes only for legacy converted formats
+  // Fetch file bytes only for legacy converted formats (abortable on rapid tab switch)
   useEffect(() => {
+    const controller = new AbortController();
+    let cancelled = false;
+
     const loadFormatContent = async (format: string) => {
       setFormatError(null);
       setBlobContent("");
@@ -350,25 +360,29 @@ export default function ContentViewer() {
           const token = localStorage.getItem("auth_token");
           const tRes = await fetch(`/api/content/${id}/format-url?format=transcript`, {
             headers: { Authorization: `Bearer ${token}` },
+            signal: controller.signal,
           });
           const tData = await tRes.json();
+          if (cancelled) return;
           if (tRes.ok && tData.url) {
             const scriptRes = await fetch(tData.url, {
               headers: tData.source === "local" ? { Authorization: `Bearer ${token}` } : {},
+              signal: controller.signal,
             });
+            if (cancelled) return;
             if (scriptRes.ok) {
               setAudioScript(await scriptRes.text());
               return;
             }
           }
-          // Fall back to canonical graph or cached offline pack so audio works cleanly on every lesson
           const fallbackScript = getCachedAudioScript();
           if (fallbackScript) {
             setAudioScript(fallbackScript);
           } else {
             setFormatError("Transcript not available yet for audio playback.");
           }
-        } catch {
+        } catch (err: any) {
+          if (cancelled || err?.name === "AbortError") return;
           const fallbackScript = getCachedAudioScript();
           if (fallbackScript) {
             setAudioScript(fallbackScript);
@@ -376,24 +390,30 @@ export default function ContentViewer() {
             setFormatError("Network error loading audio script. Try again.");
           }
         } finally {
-          setBlobLoading(false);
+          if (!cancelled) setBlobLoading(false);
         }
         return;
       }
 
       try {
         const token = localStorage.getItem("auth_token");
-        const res = await fetch(`/api/content/${id}/format-url?format=${format}`, {
+        const langQuery =
+          format === "simplified" ? `&lang=${encodeURIComponent(preferences.primaryLanguage)}` : "";
+        const res = await fetch(`/api/content/${id}/format-url?format=${format}${langQuery}`, {
           headers: { Authorization: `Bearer ${token}` },
+          signal: controller.signal,
         });
         const data = await res.json();
+        if (cancelled) return;
         if (!res.ok || data.error) {
           setFormatError(data.error || "This format is not yet available.");
           return;
         }
         const contentRes = await fetch(data.url, {
           headers: data.source === "local" ? { Authorization: `Bearer ${token}` } : {},
+          signal: controller.signal,
         });
+        if (cancelled) return;
         if (!contentRes.ok) {
           setFormatError(`Could not load ${format} format (status ${contentRes.status}).`);
           return;
@@ -401,17 +421,19 @@ export default function ContentViewer() {
         if (format === "highContrast" || format === "high_contrast") {
           if (data.source === "local") {
             const blob = await contentRes.blob();
-            setPdfUrl(URL.createObjectURL(blob));
+            if (!cancelled) setPdfUrl(URL.createObjectURL(blob));
           } else {
             setPdfUrl(data.url);
           }
         } else {
-          setBlobContent(await contentRes.text());
+          const text = await contentRes.text();
+          if (!cancelled) setBlobContent(text);
         }
-      } catch {
+      } catch (err: any) {
+        if (cancelled || err?.name === "AbortError") return;
         setFormatError("Network error loading this format. Try again.");
       } finally {
-        setBlobLoading(false);
+        if (!cancelled) setBlobLoading(false);
       }
     };
 
@@ -426,6 +448,7 @@ export default function ContentViewer() {
       setPdfUrl(null);
       setAudioScript(null);
       setFormatError(null);
+      setBlobLoading(false);
       return;
     }
 
@@ -443,11 +466,43 @@ export default function ContentViewer() {
       setBlobContent("");
       setPdfUrl(null);
       setAudioScript(null);
+      setBlobLoading(false);
+      return;
+    }
+
+    if (
+      selectedFormat === "simplified" &&
+      preferences.primaryLanguage !== "en" &&
+      lessonData?.languageAdaptations?.[preferences.primaryLanguage]?.sections?.length
+    ) {
+      const adapt = lessonData.languageAdaptations[preferences.primaryLanguage];
+      const body = adapt.sections
+        .map((s) => `${s.heading ? `${s.heading}\n` : ""}${s.simplifiedText || s.bilingualText || s.originalText}`)
+        .filter(Boolean)
+        .join("\n\n");
+      const header = `${ci.title} — Simplified Notes (${SUPPORTED_LANGUAGES[preferences.primaryLanguage].name})\n\n`;
+      setBlobContent(body.startsWith(ci.title) ? body : `${header}${body}`);
+      setFormatError(null);
+      setBlobLoading(false);
       return;
     }
 
     loadFormatContent(selectedFormat);
-  }, [ci, selectedFormat, id, lessonData?.canonicalGraph, offlinePack, isOnline]);
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [
+    ci,
+    selectedFormat,
+    id,
+    lessonData?.canonicalGraph,
+    lessonData?.languageAdaptations,
+    offlinePack,
+    isOnline,
+    preferences.primaryLanguage,
+  ]);
 
   if (isLoading && isOnline && !offlinePack) {
     return (
@@ -501,15 +556,14 @@ export default function ContentViewer() {
         ? `/student/courses/${ci.courseOfferingId}`
         : "/student/courses";
 
-  const knownFormats = ["transcript", "audio", "highContrast", "braille"];
+  const knownFormats = ["transcript", "simplified", "audio", "highContrast", "braille"];
   const allFormatKeys = ["original", ...knownFormats];
   const formatKeys = allFormatKeys.filter((f, i) => allFormatKeys.indexOf(f) === i);
   const isPrimaryMode = selectedFormat === "bilingual" || selectedFormat === "coach";
 
   const handleFormatSwitch = (nextFormat: string) => {
-    setIsFormatSwitching(true);
+    setFormatError(null);
     setSelectedFormat(nextFormat);
-    setTimeout(() => setIsFormatSwitching(false), 200);
   };
 
   return (
@@ -763,9 +817,51 @@ export default function ContentViewer() {
 
                   {(selectedFormat === "simplified" || selectedFormat === "transcript") && (
                     <Card className="rounded-2xl border-border">
-                      <CardContent className="p-6">
+                      <CardContent className="p-6 space-y-4">
+                        {selectedFormat === "simplified" && (
+                          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-border/60">
+                            <div className="space-y-0.5">
+                              <p className="text-xs font-medium text-foreground">
+                                Simplified Notes · {SUPPORTED_LANGUAGES[preferences.primaryLanguage].name} (
+                                {SUPPORTED_LANGUAGES[preferences.primaryLanguage].nativeName})
+                              </p>
+                              <p className="text-xs text-muted-foreground">
+                                Matches your selected study language
+                              </p>
+                            </div>
+                            <Select
+                              value={preferences.primaryLanguage}
+                              onValueChange={(v) =>
+                                updatePreferences({ primaryLanguage: v as SupportedLanguage })
+                              }
+                            >
+                              <SelectTrigger
+                                className="w-[180px] h-9 text-xs rounded-full"
+                                aria-label="Simplified notes language"
+                                data-testid="select-simplified-language"
+                              >
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {SUPPORTED_LANGUAGE_CODES.map((code) => (
+                                  <SelectItem key={code} value={code}>
+                                    {SUPPORTED_LANGUAGES[code].name} ({SUPPORTED_LANGUAGES[code].nativeName})
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </div>
+                        )}
                         {blobLoading ? (
                           <div className="space-y-3">
+                            {selectedFormat === "simplified" && preferences.primaryLanguage !== "en" && (
+                              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                                <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" aria-hidden="true" />
+                                <span>
+                                  Preparing {SUPPORTED_LANGUAGES[preferences.primaryLanguage].name} simplified notes...
+                                </span>
+                              </div>
+                            )}
                             <Skeleton className="h-5 w-48" />
                             <Skeleton className="h-4 w-full" />
                             <Skeleton className="h-4 w-5/6" />
@@ -792,17 +888,42 @@ export default function ContentViewer() {
                           Source File
                         </h2>
                         {ci.originalFilePath && (
-                          <p className="text-sm">
-                            <a
-                              href={`/api/content/${ci.id}/format/original`}
-                              className="text-accent-ink underline"
+                          <div className="flex flex-wrap items-center gap-2 text-sm">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              className="h-auto px-0 py-0 text-accent-ink underline hover:bg-transparent"
+                              onClick={async () => {
+                                try {
+                                  const token = localStorage.getItem("auth_token");
+                                  const res = await fetch(`/api/content/${ci.id}/format/original`, {
+                                    headers: token ? { Authorization: `Bearer ${token}` } : {},
+                                  });
+                                  if (!res.ok) {
+                                    setFormatError(`Could not download original file (status ${res.status}).`);
+                                    return;
+                                  }
+                                  const blob = await res.blob();
+                                  const url = URL.createObjectURL(blob);
+                                  const a = document.createElement("a");
+                                  a.href = url;
+                                  a.download = ci.originalFilename || `${ci.title || "document"}`;
+                                  document.body.appendChild(a);
+                                  a.click();
+                                  document.body.removeChild(a);
+                                  URL.revokeObjectURL(url);
+                                } catch {
+                                  setFormatError("Network error downloading original file.");
+                                }
+                              }}
+                              data-testid="button-download-original"
                             >
                               Download original file ({ci.originalFilename || "file"})
-                            </a>
+                            </Button>
                             {ci.fileSize && (
-                              <span className="text-muted-foreground ml-2">({ci.fileSize})</span>
+                              <span className="text-muted-foreground">({ci.fileSize})</span>
                             )}
-                          </p>
+                          </div>
                         )}
                         {Object.keys(FORMAT_COLUMN_MAP).some((f) => isFormatReady(f)) && (
                           <Button
@@ -934,7 +1055,11 @@ export default function ContentViewer() {
                   blobContent ||
                   lessonData?.canonicalGraph?.extractedPages?.[0]?.rawText ||
                   ci.title;
-                speakText(textToRead, "en-IN", "footer");
+                const locale =
+                  selectedFormat === "simplified" || selectedFormat === "bilingual"
+                    ? SUPPORTED_LANGUAGES[preferences.primaryLanguage]?.speechLocale || "en-IN"
+                    : "en-IN";
+                speakText(textToRead, locale, "footer");
               }
             }}
             aria-label={playing ? "Stop reading" : "Read aloud"}

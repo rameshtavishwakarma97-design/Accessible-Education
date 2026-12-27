@@ -1,5 +1,5 @@
 import express, { type Request, Response, NextFunction } from "express";
-import { registerRoutes, getKokoroTTS } from "./routes";
+import { registerRoutes } from "./routes";
 import { startConversionWorker } from "./services/conversionWorker";
 import { serveStatic } from "./static";
 import { createServer } from "http";
@@ -141,13 +141,6 @@ app.use((req, res, next) => {
   const port = parseInt(process.env.PORT || "54321", 10);
   httpServer.listen(port, "0.0.0.0", () => {
     log(`serving on port ${port}`);
-
-    // Pre-warm Kokoro TTS model so first student request is instant
-    setTimeout(() => {
-      getKokoroTTS().catch((err: any) =>
-        console.warn("[Kokoro] Warm-up failed (non-fatal):", err?.message)
-      );
-    }, 3000); // 3s delay — let server fully settle first
   });
 
 })();

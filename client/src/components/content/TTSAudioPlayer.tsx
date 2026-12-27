@@ -34,6 +34,8 @@ export const TTSAudioPlayer: React.FC<TTSAudioPlayerProps> = ({
   const [generationError, setGenerationError] = useState(false);
   const [browserSpeaking, setBrowserSpeaking] = useState(false);
   const [progress, setProgress] = useState(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const audioUrlRef = useRef<string | null>(null);
 
   const toggleBrowserSpeech = () => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
@@ -72,8 +74,17 @@ export const TTSAudioPlayer: React.FC<TTSAudioPlayerProps> = ({
       .catch(() => {});
   }, []);
 
-  // Generate audio when voice or script changes
+  // Generate audio when voice or script changes (abortable so switching tabs is instant)
   const generateAudio = async (voice: string) => {
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    if (audioUrlRef.current) {
+      URL.revokeObjectURL(audioUrlRef.current);
+      audioUrlRef.current = null;
+    }
+
     setIsGenerating(true);
     setGenerationError(false);
     setAudioUrl(null);
@@ -90,25 +101,35 @@ export const TTSAudioPlayer: React.FC<TTSAudioPlayerProps> = ({
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({ text: script, voice, contentId }),
+        signal: controller.signal,
       });
 
       if (!res.ok) throw new Error('Generation failed');
 
       const blob = await res.blob();
+      if (controller.signal.aborted) return;
       const url = URL.createObjectURL(blob);
+      audioUrlRef.current = url;
       setAudioUrl(url);
-    } catch {
+    } catch (err: any) {
+      if (err?.name === 'AbortError' || controller.signal.aborted) return;
       setGenerationError(true);
     } finally {
-      setIsGenerating(false);
+      if (!controller.signal.aborted) {
+        setIsGenerating(false);
+      }
     }
   };
 
-  // Generate on mount
+  // Generate on mount and abort cleanly on unmount / tab switch
   useEffect(() => {
     if (script) generateAudio(selectedVoice);
     return () => {
-      if (audioUrl) URL.revokeObjectURL(audioUrl);
+      abortControllerRef.current?.abort();
+      if (audioUrlRef.current) {
+        URL.revokeObjectURL(audioUrlRef.current);
+        audioUrlRef.current = null;
+      }
     };
   }, [script]);
 
@@ -274,19 +295,25 @@ export const TTSAudioPlayer: React.FC<TTSAudioPlayerProps> = ({
 
       {/* Generating state */}
       {isGenerating && (
-        <div className="flex items-center gap-3 rounded-lg border 
-                        bg-muted/50 p-4">
-          <Loader2 className="h-5 w-5 animate-spin text-primary 
-                              shrink-0" />
-          <div>
-            <p className="text-sm font-medium">
-              Generating audio with Kokoro TTS...
-            </p>
-            <p className="text-xs text-muted-foreground">
-              First generation may take 20–30 seconds. 
-              Subsequent requests are instant.
-            </p>
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/50 p-4">
+          <div className="flex items-center gap-3">
+            <Loader2 className="h-5 w-5 animate-spin text-primary shrink-0" />
+            <div>
+              <p className="text-sm font-medium">
+                Generating neural audio with Kokoro TTS...
+              </p>
+              <p className="text-xs text-muted-foreground">
+                You can switch tabs freely or listen immediately with device voice.
+              </p>
+            </div>
           </div>
+          <button
+            type="button"
+            onClick={toggleBrowserSpeech}
+            className="rounded-full bg-primary text-primary-foreground px-3.5 py-1.5 text-xs font-medium hover:bg-primary/90 shrink-0"
+          >
+            {browserSpeaking ? "Stop Device Voice" : "Play Instant Voice"}
+          </button>
         </div>
       )}
 

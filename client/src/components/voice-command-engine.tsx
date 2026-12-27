@@ -148,7 +148,7 @@ export default function VoiceCommandEngine({
   const { user } = useAuth();
   const { preferences, updatePreferences, resetPreferences } = useAccessibility();
   const role = user?.role ?? "student";
-  const isContentViewer = location.startsWith("/student/content") || location.startsWith("/teacher/content");
+  const isContentViewer = location.startsWith("/student/content/");
 
   const [isListening, setIsListening] = useState(false);
   const [lastCommand, setLastCommand] = useState<string | null>(null);
@@ -278,8 +278,7 @@ export default function VoiceCommandEngine({
         case "FORMAT_TEXT":
           return emitViewer({ action: "FORMAT", format: "transcript" });
         case "FORMAT_SIMPLIFIED":
-          updatePreferences({ readingDepth: "simplified" });
-          return emitViewer({ action: "FORMAT", format: "bilingual" });
+          return emitViewer({ action: "FORMAT", format: "simplified" });
         case "FORMAT_ORIGINAL":
           return emitViewer({ action: "FORMAT", format: "original" });
         case "FORMAT_HC":
@@ -291,7 +290,13 @@ export default function VoiceCommandEngine({
           return navigate(`${prefix}/dashboard`);
         case "NAV_COURSES":
           flashFeedback(FEEDBACK_LABELS[action], true);
-          return navigate(role === "student" ? "/student/courses" : `${prefix}/dashboard`);
+          return navigate(
+            role === "student"
+              ? "/student/courses"
+              : role === "teacher"
+                ? "/teacher/courses"
+                : "/admin/courses"
+          );
         case "NAV_ASSESSMENTS":
           if (role !== "student") {
             return flashFeedback("Assessments are in the student workspace", true);
