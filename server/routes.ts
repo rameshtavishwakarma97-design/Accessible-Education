@@ -1,5 +1,8 @@
 import type { Express, Request, Response } from "express";
 import { createServer, type Server } from "http";
+import { sql } from "drizzle-orm";
+import { db } from "./db";
+import { isAzureConfigured } from "./services/blobStorage";
 import { storage } from "./storage";
 import { generateToken, hashPassword, comparePassword, requireAuth, requireRole } from "./auth";
 import multer from "multer";
@@ -103,8 +106,18 @@ export async function registerRoutes(
   app: Express
 ): Promise<Server> {
 
-  app.get("/api/health", (_req: Request, res: Response) => {
-    res.json({ status: "ok", services: { db: "connected", storage: "local" } });
+  app.get("/api/health", async (_req: Request, res: Response) => {
+    const storageMode = isAzureConfigured() ? "azure" : "local";
+    try {
+      await db.execute(sql`SELECT 1`);
+      res.json({ status: "ok", services: { db: "connected", storage: storageMode } });
+    } catch (error: any) {
+      res.status(503).json({
+        status: "error",
+        services: { db: "disconnected", storage: storageMode },
+        message: error?.message || "Database unavailable",
+      });
+    }
   });
 
   app.get('/api/content/file/uploads/converted/:contentId/:filename',

@@ -1,0 +1,11 @@
+node_modules
+dist
+.git
+.env
+.env.*
+uploads
+deck
+demo-video
+*.pptx
+*.mp4
+*.tar.gz

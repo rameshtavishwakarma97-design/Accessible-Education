@@ -9,20 +9,27 @@ if (!process.env.DATABASE_URL) {
   throw new Error("DATABASE_URL must be set");
 }
 
-const isNeon = process.env.DATABASE_URL.includes("neon.tech");
+const dbUrl = process.env.DATABASE_URL;
+const isNeon = dbUrl.includes("neon.tech");
+const useNoVerifySsl =
+  dbUrl.includes("sslmode=require") ||
+  dbUrl.includes("sslmode=no-verify");
 
 let dbInstance: any;
 
 if (isNeon) {
   // Config specific to Neon's WebSocket-based connection
   neonConfig.webSocketConstructor = ws;
-  const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+  const pool = new Pool({ connectionString: dbUrl });
   pool.on("error", (err: Error) => console.error("Neon database pool error:", err.message));
   dbInstance = drizzleNeon(pool, { schema });
   console.log("[DB] Using Neon Serverless driver over WebSockets");
 } else {
-  // Standard Postgres driver for other providers like Railway or local
-  const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+  // Standard Postgres driver for Fly.io Managed Postgres or local PostgreSQL
+  const pool = new pg.Pool({
+    connectionString: dbUrl,
+    ...(useNoVerifySsl ? { ssl: { rejectUnauthorized: false } } : {}),
+  });
   pool.on("error", (err: Error) => console.error("Standard database pool error:", err.message));
   dbInstance = drizzlePg(pool, { schema });
   console.log("[DB] Using standard Node-Postgres driver");

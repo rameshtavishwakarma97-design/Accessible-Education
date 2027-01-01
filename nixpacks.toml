@@ -1,8 +1,0 @@
-[phases.setup]
-aptPkgs = ["libgomp1"]
-
-[phases.build]
-cmds = ["npm install", "npm run build"]
-
-[phases.deploy]
-startCmd = "npm run start"

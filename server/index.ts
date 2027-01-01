@@ -1,4 +1,6 @@
 import express, { type Request, Response, NextFunction } from "express";
+import fs from "fs";
+import path from "path";
 import { registerRoutes } from "./routes";
 import { startConversionWorker } from "./services/conversionWorker";
 import { serveStatic } from "./static";
@@ -8,6 +10,7 @@ import swaggerJsdoc from "swagger-jsdoc";
 import swaggerUi from "swagger-ui-express";
 
 const app = express();
+app.set("trust proxy", 1);
 const httpServer = createServer(app);
 
 declare module "http" {
@@ -64,6 +67,8 @@ app.use((req, res, next) => {
 });
 
 (async () => {
+  fs.mkdirSync(path.join(process.cwd(), "uploads"), { recursive: true });
+
   console.log('[ENV CHECK]', {
     hasAzureConn: !!process.env.AZURE_STORAGE_CONNECTION_STRING,
     hasAzureAccount: !!process.env.AZURE_STORAGE_ACCOUNT,
@@ -102,7 +107,7 @@ app.use((req, res, next) => {
       },
       security: [{ bearerAuth: [] }],
     },
-    apis: ["./server/routes.ts"],
+    apis: fs.existsSync("./server/routes.ts") ? ["./server/routes.ts"] : [],
   });
   app.use("/api/docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec, {
     customCss: ".swagger-ui .topbar { display: none }",
